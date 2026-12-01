@@ -22,10 +22,12 @@ class CompanyMatcher:
                  instrument_master_path="MAIN_Instrument_Master_october.xlsx",
                  company_master_path="company_master_oct.xlsx",
                  mapper_file_path="company_mapping_master.xlsx",
+                 nature_mapping_path="Nature Mapping 1.xlsx",
                  fuzzy_threshold=0.88):
         self.instrument_master_path = _find_file(instrument_master_path, "MAIN_Instrument_Master_october.xlsx")
         self.company_master_path = _find_file(company_master_path, r"october\company_master_oct.xlsx")
         self.mapper_file_path = _find_file(mapper_file_path, "company_mapping_master.xlsx")
+        self.nature_mapping_path = _find_file(nature_mapping_path, "Nature Mapping 1.xlsx")
         self.fuzzy_threshold = fuzzy_threshold
         
         self.mapper_approved = {}   # key -> dict
@@ -42,12 +44,36 @@ class CompanyMatcher:
         self.cm_case = {}
         self.cm_norm = {}
         self.cm_keys_list = []
+
+        self.nature_map = {}        # lowercase instrument_name -> canonical Nature from Nature Mapping / IM
         
         self.new_pending_records = []
         
         self._load_mapper()
+        self._load_nature_mapping()
         self._load_instrument_master()
         self._load_company_master()
+
+    def _load_nature_mapping(self):
+        """Loads canonical Instrument -> Nature mapping from Nature Mapping 1.xlsx."""
+        if not os.path.exists(self.nature_mapping_path):
+            print(f"Warning: Nature mapping {self.nature_mapping_path} not found.")
+            return
+        wb = openpyxl.load_workbook(self.nature_mapping_path, read_only=True, data_only=True)
+        ws = wb.active
+        for row in list(ws.iter_rows(values_only=True))[1:]:
+            if not row or len(row) < 2:
+                continue
+            inst = str(row[0] or "").strip()
+            nat = str(row[1] or "").strip()
+            if inst and nat:
+                self.nature_map[inst.lower()] = nat
+
+    def get_nature_for_instrument(self, instrument: str, default: str = "") -> str:
+        """Returns the Nature mapped to the given Instrument name from master tables."""
+        if not instrument:
+            return default
+        return self.nature_map.get(instrument.strip().lower(), default)
 
     def _load_mapper(self):
         if not os.path.exists(self.mapper_file_path):

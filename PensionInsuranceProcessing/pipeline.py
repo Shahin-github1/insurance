@@ -1,9 +1,11 @@
 import os
 import sys
 import openpyxl
+from openpyxl.styles import PatternFill, Font
 from collections import defaultdict
 from cleaner import clean_pdf_company_name, extract_coupon, extract_maturity
 from matcher import CompanyMatcher
+from classifier import classify_instrument_nature_and_rating
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -30,13 +32,15 @@ DEFAULT_OUTPUT = os.path.join(os.path.dirname(DEFAULT_INPUT), "18_amc_concat_fil
 MAPPER_FILE = _find_file("company_mapping_master.xlsx", "company_mapping_master.xlsx")
 INSTRUMENT_MASTER_FILE = _find_file("MAIN_Instrument_Master_october.xlsx", "MAIN_Instrument_Master_october.xlsx")
 COMPANY_MASTER_FILE = _find_file("company_master_oct.xlsx", r"october\company_master_oct.xlsx")
+NATURE_MAPPING_FILE = _find_file("Nature Mapping 1.xlsx", "Nature Mapping 1.xlsx")
 # =========================================================================
 
 def run_pipeline(input_path: str = DEFAULT_INPUT,
                  output_path: str = DEFAULT_OUTPUT,
                  mapper_path: str = MAPPER_FILE,
                  im_path: str = INSTRUMENT_MASTER_FILE,
-                 cm_path: str = COMPANY_MASTER_FILE):
+                 cm_path: str = COMPANY_MASTER_FILE,
+                 nm_path: str = NATURE_MAPPING_FILE):
     
     print("=" * 70)
     print(" INSURANCE COMPANY MATCHING & PORTFOLIO ENRICHMENT PIPELINE")
@@ -46,6 +50,7 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
     print(f" Mapper Master     : {mapper_path}")
     print(f" Instrument Master : {im_path}")
     print(f" Company Master    : {cm_path}")
+    print(f" Nature Mapping    : {nm_path}")
     print("=" * 70)
 
     if not os.path.exists(input_path):
@@ -56,7 +61,8 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
     matcher = CompanyMatcher(
         instrument_master_path=im_path,
         company_master_path=cm_path,
-        mapper_file_path=mapper_path
+        mapper_file_path=mapper_path,
+        nature_mapping_path=nm_path
     )
 
     # Load Workbook
@@ -95,6 +101,7 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
     cols_coupon = find_all_cols(["COUPON", "COUPON_RATE"])
     cols_mat_date = find_all_cols(["MATURITY_DATE", "MATURITY DATE"])
     cols_mat_year = find_all_cols(["MATURITY_YEAR", "MATURITY YEAR"])
+    col_rating = find_col(["RATING"])
     col_approx = find_col(["APPROXIMATION_LEVEL", "MATCH_LEVEL", "MATCH_STATUS"])
 
     if not col_raw_name:
@@ -112,17 +119,46 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
         max_c += 1; col_nat_db = max_c; ws.cell(1, col_nat_db, "NATURE_AS_PER_DATABASE")
     if not col_inv_val:
         max_c += 1; col_inv_val = max_c; ws.cell(1, col_inv_val, "INVESTMENT_VALUE")
+    if not col_rating:
+        max_c += 1; col_rating = max_c; ws.cell(1, col_rating, "RATING")
     if not col_approx:
         max_c += 1; col_approx = max_c; ws.cell(1, col_approx, "APPROXIMATION_LEVEL")
 
     total_rows = ws.max_row - 1
-    print(f"\n[3/4] Processing and enriching {total_rows} rows...")
+    print(f"\n[3/5] Pre-calculating Fund Corpus sums across {total_rows} rows (99.0% - 101.0% gate)...")
 
     match_stats = defaultdict(int)
+    inst_stats = defaultdict(int)
+    sovereign_rated_count = 0
     fund_corpus_map = defaultdict(float)
     fund_inv_map = defaultdict(float)
     fund_rows_map = defaultdict(int)
 
+    # Pass 1: Aggregate CORPUS_PERCENT per fund before computing INVESTMENT_VALUE
+    for row_idx in range(2, ws.max_row + 1):
+        fund_str = str(ws.cell(row_idx, col_fund_name).value or "").strip() if col_fund_name else "Unknown Fund"
+        corpus_val = 0.0
+        if col_corpus_pct:
+            try:
+                c_cell = ws.cell(row_idx, col_corpus_pct).value
+                corpus_val = float(c_cell) if c_cell is not None else 0.0
+            except (ValueError, TypeError):
+                corpus_val = 0.0
+        fund_corpus_map[fund_str] += corpus_val
+        fund_rows_map[fund_str] += 1
+
+    valid_funds = {f for f, total in fund_corpus_map.items() if 99.0 <= total <= 101.0}
+    flagged_funds = set(fund_corpus_map.keys()) - valid_funds
+    flag_fill = PatternFill(start_color="FCE4D6", end_color="FCE4D6", fill_type="solid")
+    flag_font = Font(color="9C0006", bold=True)
+
+    print(f"      -> In-range funds (99%-101%): {len(valid_funds)} | Out-of-range flagged: {len(flagged_funds)}")
+    print(f"[4/5] Processing, enriching, and highlighting rows...")
+
+    inv_calculated_rows = 0
+    inv_skipped_rows = 0
+
+    # Pass 2: Clean, extract, match, classify, conditionally compute INVESTMENT_VALUE, and highlight
     for row_idx in range(2, ws.max_row + 1):
         raw_val = ws.cell(row_idx, col_raw_name).value
         raw_str = str(raw_val or "").strip()
@@ -147,7 +183,7 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
             for y_col in cols_mat_year:
                 ws.cell(row_idx, y_col, mat_year if mat_year is not None else "")
 
-        # 4. Calculate Investment Value: (CORPUS_PERCENT * FUNDSIZE_IN_Crs) / 100
+        # 4. Conditional Investment Value: only compute if fund's corpus sum is within 99.0% - 101.0%
         corpus_val = 0.0
         if col_corpus_pct:
             try:
@@ -164,25 +200,45 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
             except (ValueError, TypeError):
                 fund_size_val = 0.0
 
-        inv_val = (corpus_val * fund_size_val) / 100.0 if (corpus_val and fund_size_val) else 0.0
-        if col_inv_val:
-            ws.cell(row_idx, col_inv_val, round(inv_val, 6) if inv_val else "")
-
-        # Track Fund Totals for Corpus QC
-        fund_corpus_map[fund_str] += corpus_val
-        fund_inv_map[fund_str] += inv_val
-        fund_rows_map[fund_str] += 1
+        if fund_str in valid_funds:
+            inv_val = (corpus_val * fund_size_val) / 100.0 if (corpus_val and fund_size_val) else 0.0
+            if col_inv_val:
+                ws.cell(row_idx, col_inv_val, round(inv_val, 6) if inv_val else "")
+            fund_inv_map[fund_str] += inv_val
+            inv_calculated_rows += 1
+        else:
+            # Outside acceptable range: do NOT calculate INVESTMENT_VALUE and highlight the row
+            if col_inv_val:
+                ws.cell(row_idx, col_inv_val, "")
+            for c_hl in range(1, max_c + 1):
+                ws.cell(row_idx, c_hl).fill = flag_fill
+            inv_skipped_rows += 1
 
         # 5. Hierarchical Company & Instrument Lookup
         res = matcher.match(raw_name=raw_str, clean_name=clean_name)
         status = res["status"]
         approx_level = res["approximation_level"]
+        existing_rating = str(ws.cell(row_idx, col_rating).value or "").strip() if col_rating else ""
 
         # Rule: Approved and Review populate final output. Pending/Rejected are held back.
         if status in ["Approved", "Review"]:
+            final_inst, final_nat, final_rating = classify_instrument_nature_and_rating(
+                raw_name=raw_str,
+                db_name=res["db_name"],
+                base_instrument=res["instrument"],
+                base_nature=res["nature"],
+                base_rating=existing_rating,
+                coupon=c_rate,
+                nature_lookup_fn=matcher.get_nature_for_instrument,
+            )
             ws.cell(row_idx, col_db_name, res["db_name"])
-            ws.cell(row_idx, col_inst_db, res["instrument"])
-            ws.cell(row_idx, col_nat_db, res["nature"])
+            ws.cell(row_idx, col_inst_db, final_inst)
+            ws.cell(row_idx, col_nat_db, final_nat)
+            if col_rating and final_rating:
+                ws.cell(row_idx, col_rating, final_rating)
+            if final_rating == "Sovereign":
+                sovereign_rated_count += 1
+            inst_stats[final_inst] += 1
             ws.cell(row_idx, col_approx, approx_level)
             match_stats[status] += 1
         else:
@@ -192,8 +248,8 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
             ws.cell(row_idx, col_approx, f"[{status}] {approx_level}")
             match_stats[status] += 1
 
-    # [4/4] Generate / Update Sheet2: Fund Corpus Summary & QC Check
-    print("\n[4/4] Generating Fund Corpus Summary & QC Check in Sheet2...")
+    # [5/5] Generate / Update Sheet2: Fund Corpus Summary & QC Check
+    print("\n[5/5] Generating Fund Corpus Summary & QC Check in Sheet2...")
     sheet2_name = "Sheet2"
     if sheet2_name in wb.sheetnames:
         ws_summary = wb[sheet2_name]
@@ -209,20 +265,23 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
         "QC_STATUS (99% - 101%)"
     ]
     ws_summary.append(summary_headers)
+    for c_hdr in range(1, len(summary_headers) + 1):
+        ws_summary.cell(1, c_hdr).font = Font(bold=True)
 
     pass_funds = 0
     flag_funds = 0
     flagged_list = []
 
     for fund, total_pct in sorted(fund_corpus_map.items()):
-        total_inv = fund_inv_map[fund]
         row_cnt = fund_rows_map[fund]
-        
-        # User Rule: Sum of CORPUS_PERCENT must be between 99.0% and 101.0%
-        if 99.0 <= total_pct <= 101.0:
+
+        # User Rule: Only calculate INVESTMENT_VALUE when 99.0% <= SUM(CORPUS_PERCENT) <= 101.0%
+        if fund in valid_funds:
+            total_inv = round(fund_inv_map[fund], 4)
             qc_status = "PASS (Within 99% - 101%)"
             pass_funds += 1
         else:
+            total_inv = ""
             qc_status = f"FLAG / OUT OF RANGE ({total_pct:.2f}%)"
             flag_funds += 1
             flagged_list.append((fund, total_pct, row_cnt))
@@ -231,9 +290,17 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
             fund,
             row_cnt,
             round(total_pct, 4),
-            round(total_inv, 4),
+            total_inv,
             qc_status
         ])
+
+        if fund in flagged_funds:
+            r_sum = ws_summary.max_row
+            for c_hl in range(1, len(summary_headers) + 1):
+                cell = ws_summary.cell(r_sum, c_hl)
+                cell.fill = flag_fill
+                if c_hl == len(summary_headers):
+                    cell.font = flag_font
 
     # Save output workbook
     wb.save(output_path)
@@ -251,9 +318,14 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
     print(f"  Review Mappings    : {match_stats['Review']} ({match_stats['Review']/total_rows*100:.2f}%)")
     print(f"  Pending Review     : {match_stats['Pending']}")
     print("-" * 70)
+    print(f"Instrument Distribution (Approved/Review):")
+    for inst_k, cnt_v in sorted(inst_stats.items(), key=lambda x: -x[1]):
+        print(f"  {inst_k or '<Blank>':20s}: {cnt_v}")
+    print(f"Sovereign Rated Rows : {sovereign_rated_count} (SDL, Gilt, T Bill)")
+    print("-" * 70)
     print(f"Total Funds Checked  : {len(fund_corpus_map)}")
-    print(f"  Corpus QC PASS     : {pass_funds} funds (Within 99.0% - 101.0%)")
-    print(f"  Corpus QC FLAGGED  : {flag_funds} funds (Outside 99.0% - 101.0%)")
+    print(f"  Corpus QC PASS     : {pass_funds} funds ({inv_calculated_rows} rows -> INVESTMENT_VALUE computed)")
+    print(f"  Corpus QC FLAGGED  : {flag_funds} funds ({inv_skipped_rows} rows -> blank & highlighted)")
     print("=" * 70)
 
     if flagged_list:
@@ -272,6 +344,7 @@ if __name__ == "__main__":
     parser.add_argument("--mapper", "-m", default=MAPPER_FILE, help="Path to company mapping master")
     parser.add_argument("--instrument-master", default=INSTRUMENT_MASTER_FILE, help="Path to Instrument Master")
     parser.add_argument("--company-master", default=COMPANY_MASTER_FILE, help="Path to Company Master")
+    parser.add_argument("--nature-mapping", default=NATURE_MAPPING_FILE, help="Path to Nature Mapping Master")
     
     # Support positional arguments if passed without flags:
     if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
@@ -285,5 +358,6 @@ if __name__ == "__main__":
             output_path=args.output,
             mapper_path=args.mapper,
             im_path=args.instrument_master,
-            cm_path=args.company_master
+            cm_path=args.company_master,
+            nm_path=args.nature_mapping
         )

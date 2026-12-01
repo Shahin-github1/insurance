@@ -16,20 +16,24 @@ An automated, high-precision entity resolution and quantitative enrichment engin
    - **Maturity Date & Year**: Extracts dates formatted as `DD-Mon-YY`, `DD-Mon-YYYY`, or `DD-MM-YYYY`.
    - **Century Correction**: Ensures no extracted dates fall into the 1900s. Years like `63` or `34` are automatically mapped to `2063` and `2034` (e.g. `28-Jun-1963` -> `28-Jun-2063`).
 
-3. **Investment Value Calculation**:
-   - Computes weighted investment value per holding:
+3. **Conditional Investment Value & Corpus QC Gate ($99.0\% - 101.0\%$)**:
+   - First aggregates $\sum \text{CORPUS\_PERCENT}$ per fund (`PDF_FUND_NAME`).
+   - Only funds strictly within **$99.0\% \le \sum \text{CORPUS\_PERCENT} \le 101.0\%$** have `INVESTMENT_VALUE` calculated:
      $$\text{INVESTMENT\_VALUE} = \frac{\text{CORPUS\_PERCENT} \times \text{FUNDSIZE\_IN\_Crs}}{100}$$
-   - Rounded to 6 decimal places.
+   - Out-of-range funds leave `INVESTMENT_VALUE` blank and are highlighted across both `Sheet1` and `Sheet2`.
+   - Generates an executive audit sheet (`Sheet2`) listing `PDF_FUND_NAME`, `HOLDINGS_COUNT`, `SUM_OF_CORPUS_PERCENT`, `SUM_OF_INVESTMENT_VALUE`, and `QC_STATUS (99% - 101%)`.
 
-4. **Corpus QC Validation ($99.0\% - 101.0\%$)**:
-   - Calculates the sum of `CORPUS_PERCENT` for every fund in the portfolio.
-   - Applies strict acceptance bounds between **$99.0\%$ and $101.0\%$** (allowing for decimal rounding variations).
-   - Generates an executive audit sheet (`Sheet2`) listing:
-     - `PDF_FUND_NAME`
-     - `HOLDINGS_COUNT`
-     - `SUM_OF_CORPUS_PERCENT`
-     - `SUM_OF_INVESTMENT_VALUE`
-     - `QC_STATUS (99% - 101%)`: Automatically flagged as `PASS` or `FLAG / OUT OF RANGE`.
+4. **Rule-Based Instrument, Nature & Sovereign Rating Classification (`classifier.py`)**:
+   After hierarchical company lookup (`matcher.py`), every `Approved`/`Review` row runs sequentially through deterministic rules using `Nature Mapping 1.xlsx`:
+   - **Rule 1 (Coupon $\rightarrow$ Bond)**: Extracted coupon in `PDF_COMPANY_NAME` $\rightarrow$ `Bond` (`Debt`).
+   - **Rule 2 (GOI / SDL / SGS on Database Name)**: Coupon/non-corporate-equity rows with `GOI` $\rightarrow$ `Gilt` (`Debt`), `SDL`/`SGS` $\rightarrow$ `SDL` (`Debt`), keeping corporate equities like `Syrma SGS Technology Ltd.` as `Equity`.
+   - **Rule 3 (NCD $\rightarrow$ Debentures)**: Holdings with `NCD` $\rightarrow$ `Debentures` (`Debt`).
+   - **Rule 4 (CD / CP)**: Whole-word `CD` (not `NCD`) $\rightarrow$ `CD` (`Others`); whole-word `CP` $\rightarrow$ `CP` (`Others`).
+   - **Rule 5 (T-Bill)**: Treasury Bill rows (`T-BILL`, `TBILL`, `DTB`, `Treasury Bill`, excluding `T-BILL LINKED`) $\rightarrow$ `T Bill` (`Others`).
+   - **Rule 6 (Equity Subdivision $\rightarrow$ `MFEquity`)**: `Equity` rows containing whole-word `Mutual Fund` or `Fund`/`Funds` $\rightarrow$ `MFEquity` (`EQ`).
+   - **Rule 7 (Sovereign Rating)**: Final rows with Instrument in `{SDL, Gilt, T Bill}` receive `RATING = "Sovereign"`, keeping `NATURE_AS_PER_DATABASE` aligned with `Nature Mapping 1.xlsx`.
+
+   > See [RULES_AND_METHODOLOGY.md](RULES_AND_METHODOLOGY.md) for the complete step-by-step documentation of sources, formulas, lookup methods, and target columns.
 
 5. **5-Tier Hierarchical Matching Engine (`matcher.py`)**:
    - **Tier 0**: Checks persistent `company_mapping_master.xlsx` for known aliases and corporate name changes (`Approved` or `Review`).
@@ -62,8 +66,11 @@ An automated, high-precision entity resolution and quantitative enrichment engin
 PensionInsuranceProcessing/
 │
 ├── cleaner.py                     # Name normalization & regex extraction logic
-├── matcher.py                     # 5-tier hierarchical matching engine
+├── matcher.py                     # 5-tier hierarchical matching engine & Nature Mapping loader
+├── classifier.py                  # Rule-based Instrument, Nature, MFEquity & Sovereign Rating classifier
 ├── pipeline.py                    # End-to-end processing pipeline & CLI orchestrator
+├── verify_rules.py                # Automated unit & workbook assertion test suite
+├── RULES_AND_METHODOLOGY.md       # Complete step-by-step rules, formulas & lookup guide
 ├── README.md                      # This documentation
 │
 ├── company_mapping_master.xlsx    # Persistent 4-stage mapping master (Approved/Review/Pending/Rejected)
@@ -117,7 +124,8 @@ python pipeline.py \
   --output "output.xlsx" \
   --mapper "company_mapping_master.xlsx" \
   --instrument-master "MAIN_Instrument_Master_october.xlsx" \
-  --company-master "company_master_oct.xlsx"
+  --company-master "company_master_oct.xlsx" \
+  --nature-mapping "Nature Mapping 1.xlsx"
 ```
 
 ---

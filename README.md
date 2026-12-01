@@ -18,8 +18,11 @@ insurance/
 │
 ├── PensionInsuranceProcessing/        # [MODULE 1] Portfolio Holdings Processing Engine
 │   ├── cleaner.py                     # Name cleaning, coupon & maturity extraction regex
-│   ├── matcher.py                     # 5-tier hierarchical entity matching engine
+│   ├── matcher.py                     # 5-tier hierarchical entity matching engine & Nature loader
+│   ├── classifier.py                  # Rule-based Instrument, Nature, MFEquity & Sovereign Rating classifier
 │   ├── pipeline.py                    # Main portfolio processing pipeline CLI
+│   ├── verify_rules.py                # Automated rule & output verification test suite
+│   ├── RULES_AND_METHODOLOGY.md       # Detailed step-by-step rules, formulas & lookup documentation
 │   ├── company_mapping_master.xlsx    # Persistent 4-stage mapping registry (Approved/Review/Pending/Rejected)
 │   ├── MAIN_Instrument_Master_october.xlsx # Primary Instrument Master
 │   ├── company_master_oct.xlsx        # Listed Company Master (8,500+ records)
@@ -169,8 +172,9 @@ For detailed documentation, see [Mdcapture/README.md](file:///Mdcapture/README.m
 | :--- | :--- |
 | **Corpus % Tolerance** | Fund holding sum must fall within **$99.0\% \le \sum \text{CORPUS\_PERCENT} \le 101.0\%$**. Out-of-bounds funds are flagged on `Sheet2`. |
 | **Maturity Century Correction** | Two-digit year extractions (e.g., `63`, `34`) are mapped to `2063` and `2034`. No dates from the 1900s are permitted. |
-| **Investment Value** | Calculated as `(CORPUS_PERCENT * FUNDSIZE_IN_Crs) / 100`, rounded to 6 decimal places. |
+| **Investment Value & Corpus Gate** | `INVESTMENT_VALUE = (CORPUS_PERCENT * FUNDSIZE_IN_Crs) / 100` is calculated **only** for funds with $99.0\% \le \sum \text{CORPUS\_PERCENT} \le 101.0\%$; out-of-range funds remain uncalculated and are highlighted in both `Sheet1` and `Sheet2`. |
 | **Matching Hierarchy** | Tier 0: Mapper (`Approved`/`Review`) $\rightarrow$ Tier 1: Instrument Master Exact $\rightarrow$ Tier 2: Company Master Exact (Equity/EQ) $\rightarrow$ Tier 3: Instrument Master Approx $\rightarrow$ Tier 4: Company Master Approx $\rightarrow$ Tier 5: `Pending` Staging. |
+| **Instrument & Nature Rules** | Sequential classification: Coupon $\rightarrow$ `Bond`; DB `GOI`/`SDL`/`SGS` $\rightarrow$ `Gilt`/`SDL`; `NCD` $\rightarrow$ `Debentures`; whole-word `CD`/`CP` $\rightarrow$ `CD`/`CP`; `T-BILL`/`DTB` (excl. `T-BILL LINKED`) $\rightarrow$ `T Bill`; `Equity` + `Mutual Fund`/`Fund` $\rightarrow$ `MFEquity`. Nature resolved via `Nature Mapping 1.xlsx`; `SDL`/`Gilt`/`T Bill` receive `RATING = "Sovereign"`. |
 | **Mapping Governance** | `Approved` & `Review` populate final output; `Pending` and `Rejected` are suppressed until audited. |
 | **Modified Duration Population** | Filtered strictly against September disclosures (184 funds). 174 funds populated (94.6% coverage across 22 insurers). |
 

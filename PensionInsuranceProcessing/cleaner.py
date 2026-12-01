@@ -81,18 +81,37 @@ def normalize_for_matching(s: str) -> str:
 
 def extract_coupon(txt: str):
     """
-    Extracts coupon percentage rate from raw company string (e.g. '8.00% HDFC...' -> 8.0).
+    Extracts coupon percentage rate from raw company string (e.g. '8.00% HDFC...' -> 8.0,
+    '6.94 GOI 11 MAY 2036' -> 6.94, '0 BAJAJ FINANCE LTD 21 OCT 2031' -> 0.0).
     Returns float or None.
     """
     if not txt or not isinstance(txt, str):
         return None
     txt = txt.strip()
-    m = re.match(r'^\s*(\d+(?:\.\d+)?)\s*%', txt)
+
+    # 1. Explicit percentage anywhere in string (prefers leading, also handles '3M T-BILL LINKED 8.45% ...')
+    m = re.search(r'(?:^|\s)(\d+(?:\.\d+)?)\s*%', txt)
     if m:
         try:
             return float(m.group(1))
         except ValueError:
             pass
+
+    # 2. Leading decimal rate without '%' (e.g. '6.94 GOI 11 MAY 2036', '10.63IOT UTKAL...'); exclude dates DD.MM.YYYY
+    m_dec = re.match(r'^(\d+\.\d+)(?!\.\d)(?=\s|[A-Za-z])', txt)
+    if m_dec:
+        try:
+            val = float(m_dec.group(1))
+            if 0.0 <= val <= 30.0:
+                return val
+        except ValueError:
+            pass
+
+    # 3. Leading '0 ' zero-coupon indicator before uppercase issuer (e.g. '0 BAJAJ FINANCE LTD 21 OCT 2031')
+    m_zero = re.match(r'^0\s+(?=[A-Z])', txt)
+    if m_zero:
+        return 0.0
+
     return None
 
 
