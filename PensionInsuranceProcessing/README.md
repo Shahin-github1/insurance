@@ -30,7 +30,7 @@ An automated, high-precision entity resolution and quantitative enrichment engin
    - **Rule 3 (NCD $\rightarrow$ Debentures)**: Holdings with `NCD` $\rightarrow$ `Debentures` (`Debt`).
    - **Rule 4 (CD / CP)**: Whole-word `CD` (not `NCD`) $\rightarrow$ `CD` (`Others`); whole-word `CP` $\rightarrow$ `CP` (`Others`).
    - **Rule 5 (T-Bill)**: Treasury Bill rows (`T-BILL`, `TBILL`, `DTB`, `Treasury Bill`, excluding `T-BILL LINKED`) $\rightarrow$ `T Bill` (`Others`).
-   - **Rule 6 (Equity Subdivision $\rightarrow$ `MFEquity`)**: `Equity` rows containing whole-word `Mutual Fund` or `Fund`/`Funds` $\rightarrow$ `MFEquity` (`EQ`).
+   - **Rule 6 (Equity Subdivision $\rightarrow$ `MFEquity`)**: `Equity` rows containing whole-word `Mutual Fund`, `Fund`/`Funds`, or `ETF`/`ETFs` $\rightarrow$ `MFEquity` (`EQ`).
    - **Rule 7 (Sovereign Rating)**: Final rows with Instrument in `{SDL, Gilt, T Bill}` receive `RATING = "Sovereign"`, keeping `NATURE_AS_PER_DATABASE` aligned with `Nature Mapping 1.xlsx`.
 
    > See [RULES_AND_METHODOLOGY.md](RULES_AND_METHODOLOGY.md) for the complete step-by-step documentation of sources, formulas, lookup methods, and target columns.

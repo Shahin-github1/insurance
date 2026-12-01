@@ -21,7 +21,7 @@ def classify_instrument_nature_and_rating(
          Nature from Nature Mapping ('Others').
       5. Contains Treasury Bill indicators (excluding 'T-BILL LINKED' corporate bonds) -> Instrument = 'T Bill',
          Nature from Nature Mapping ('Others').
-      6. Equity subdivision: If Instrument is 'Equity' and company name contains 'Mutual Fund' or 'Fund'
+      6. Equity subdivision: If Instrument is 'Equity' and company name contains 'Mutual Fund', 'Fund', or 'ETF'
          -> Instrument = 'MFEquity', Nature from Nature Mapping ('EQ').
       7. Final filter: Instrument in ('SDL', 'Gilt', 'T Bill') -> Rating = 'Sovereign' (Nature stays from Nature Mapping).
     """
@@ -71,10 +71,11 @@ def classify_instrument_nature_and_rating(
         inst = "T Bill"
         nat = nature_lookup_fn("T Bill", "Others")
 
-    # 6. Equity subdivision: Equity rows containing 'Mutual Fund' or 'Fund' -> MFEquity / EQ
+    # 6. Equity subdivision: Equity rows containing 'Mutual Fund', 'Fund', or 'ETF' -> MFEquity / EQ
+    mfeq_pat = r"\b(?:MUTUAL\s+)?FUNDS?\b|\bETFS?\b"
     if inst == "Equity" and (
-        re.search(r"\b(?:MUTUAL\s+)?FUNDS?\b", raw_upper)
-        or re.search(r"\b(?:MUTUAL\s+)?FUNDS?\b", db_upper)
+        re.search(mfeq_pat, raw_upper)
+        or re.search(mfeq_pat, db_upper)
     ):
         inst = "MFEquity"
         nat = nature_lookup_fn("MFEquity", "EQ")

@@ -93,7 +93,7 @@ Applied in strict order to all `Approved`/`Review` rows so multi-attribute holdi
 | **5.4a** | `PDF_COMPANY_NAME` / `DB Name` | Contains whole-word `\bCD\b` *(never matching `NCD`)* | **`CD`** | **`Others`** | *(Unchanged)* |
 | **5.4b** | `PDF_COMPANY_NAME` / `DB Name` | Contains whole-word `\bCP\b` | **`CP`** | **`Others`** | *(Unchanged)* |
 | **5.5** | `PDF_COMPANY_NAME` / `DB Name` | Matches `T-BILL`, `T BILL`, `TBILL`, `DTB`, or `Treasury Bill` *(excl. `T-BILL LINKED` corporate bonds such as Muthoot Finance)* | **`T Bill`** | **`Others`** | *(Set in 5.7)* |
-| **5.6** | `INSTRUMENT_NAME_AS_PER_DATABASE` (`Equity`) + `PDF` / `DB Name` | Current Instrument is `Equity` AND name contains whole-word `Mutual Fund`, `Fund`, or `Funds` | **`MFEquity`** | **`EQ`** | *(Unchanged)* |
+| **5.6** | `INSTRUMENT_NAME_AS_PER_DATABASE` (`Equity`) + `PDF` / `DB Name` | Current Instrument is `Equity` AND name contains whole-word `Mutual Fund`, `Fund`/`Funds`, or `ETF`/`ETFs` | **`MFEquity`** | **`EQ`** | *(Unchanged)* |
 | **5.7** | Final Filter on `INSTRUMENT_NAME_AS_PER_DATABASE` | Instrument is in `{SDL, Gilt, T Bill}` | *(Keep `SDL` / `Gilt` / `T Bill`)* | *(Keep Nature from `Nature Mapping 1.xlsx`)* | **`Sovereign`** |
 
 ---

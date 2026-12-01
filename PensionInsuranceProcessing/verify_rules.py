@@ -44,8 +44,10 @@ def test_unit_rules():
     # 6. T-BILL vs T-BILL LINKED
     assert classify_instrument_nature_and_rating("364 Days T-BILL (MD 28/01/2027)", "Treasury Bill", "T Bill", "Others", "", None, lookup) == ("T Bill", "Others", "Sovereign")
     assert classify_instrument_nature_and_rating("3M T-BILL LINKED 8.45% Muthoot Finance Ltd - 04.09.2029", "Muthoot Finance Ltd.", "Equity", "EQ", "", 8.45, lookup) == ("Bond", "Debt", "")
-    # 7. MFEquity subdivision
+    # 7. MFEquity subdivision ('Mutual Fund', 'Fund', or 'ETF')
     assert classify_instrument_nature_and_rating("ICICI Prudential Mutual Fund", "ICICI Prudential Mutual Fund", "Equity", "EQ", "", None, lookup) == ("MFEquity", "EQ", "")
+    assert classify_instrument_nature_and_rating("Bajaj Finserv BSE Top 10 Banks ETF", "Bajaj Finserv Mutual Fund", "Equity", "EQ", "", None, lookup) == ("MFEquity", "EQ", "")
+    assert classify_instrument_nature_and_rating("Nippon Nifty 50 ETF", "Nippon India ETF Nifty 50 BeES", "Equity", "EQ", "", None, lookup) == ("MFEquity", "EQ", "")
     print("[PASS] All unit assertions passed.")
 
 
@@ -131,8 +133,8 @@ def test_output_workbook():
         # Equity invariants
         if inst == "Equity":
             assert cpn in (None, ""), f"Row {r} Equity row still has coupon {cpn}: {pdf_co}"
-            assert not re.search(r"\b(?:MUTUAL\s+)?FUNDS?\b", pdf_co, re.I), f"Row {r} Equity row has Fund keyword: {pdf_co}"
-            assert not re.search(r"\b(?:MUTUAL\s+)?FUNDS?\b", db_co, re.I), f"Row {r} Equity row has Fund keyword in DB: {db_co}"
+            assert not re.search(r"\b(?:MUTUAL\s+)?FUNDS?\b|\bETFS?\b", pdf_co, re.I), f"Row {r} Equity row has Fund/ETF keyword: {pdf_co}"
+            assert not re.search(r"\b(?:MUTUAL\s+)?FUNDS?\b|\bETFS?\b", db_co, re.I), f"Row {r} Equity row has Fund/ETF keyword in DB: {db_co}"
 
     print(f"[PASS] Sheet2 QC verified: {len(pass_funds)} PASS, {len(flagged_funds)} FLAGGED (all highlighted & uncalculated).")
     print(f"[PASS] Sheet1 verified: {pass_inv_checked} in-range INVESTMENT_VALUE formulas checked, {flagged_row_count} flagged rows blank & highlighted.")
