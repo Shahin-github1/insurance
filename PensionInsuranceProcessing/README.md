@@ -69,8 +69,11 @@ PensionInsuranceProcessing/
 ├── matcher.py                     # 5-tier hierarchical matching engine & Nature Mapping loader
 ├── classifier.py                  # Rule-based Instrument, Nature, MFEquity & Sovereign Rating classifier
 ├── pipeline.py                    # End-to-end processing pipeline & CLI orchestrator
+├── gui.py                         # Desktop GUI application (tkinter, EXE-ready via PyInstaller)
+├── build_exe.bat                  # One-click Windows .exe builder script
 ├── verify_rules.py                # Automated unit & workbook assertion test suite
-├── RULES_AND_METHODOLOGY.md       # Complete step-by-step rules, formulas & lookup guide
+├── OPERATIONS_GUIDE.md            # Complete user & mapper maintenance guide (plain English)
+├── RULES_AND_METHODOLOGY.md       # Simple step-by-step rulebook
 ├── README.md                      # This documentation
 │
 ├── company_mapping_master.xlsx    # Persistent 4-stage mapping master (Approved/Review/Pending/Rejected)
@@ -96,7 +99,16 @@ No external database servers or complex environments are required.
 
 ## 🚀 Usage Guide
 
-### 1. Default Run (Consolidated 18 AMC File)
+### Option A: Desktop GUI (or Standalone `.exe`)
+Launch the two-tab graphical suite (**1. Portfolio Holdings Processing** & **2. Modified Duration (MD) Capture**):
+```bash
+python gui.py
+```
+To build the unified standalone Windows `.exe` (`InsurancePortfolioProcessor.exe`), double-click **`build_exe.bat`** (requires `pip install pyinstaller pypdfium2 pdfplumber openpyxl`).
+
+> 📖 Before running in production, read **[OPERATIONS_GUIDE.md](OPERATIONS_GUIDE.md)** for the pre-run checklist, how to maintain `company_mapping_master.xlsx`, and the 5-point post-run validation checklist.
+
+### Option B: Command Line (Default Consolidated 18 AMC File)
 From within this directory:
 ```bash
 python pipeline.py

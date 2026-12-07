@@ -21,8 +21,11 @@ insurance/
 │   ├── matcher.py                     # 5-tier hierarchical entity matching engine & Nature loader
 │   ├── classifier.py                  # Rule-based Instrument, Nature, MFEquity & Sovereign Rating classifier
 │   ├── pipeline.py                    # Main portfolio processing pipeline CLI
+│   ├── gui.py                         # Desktop GUI application (EXE-ready via PyInstaller)
+│   ├── build_exe.bat                  # Windows standalone .exe builder
 │   ├── verify_rules.py                # Automated rule & output verification test suite
-│   ├── RULES_AND_METHODOLOGY.md       # Detailed step-by-step rules, formulas & lookup documentation
+│   ├── OPERATIONS_GUIDE.md            # Complete plain-English runbook & mapper maintenance guide
+│   ├── RULES_AND_METHODOLOGY.md       # Plain-English step-by-step rulebook
 │   ├── company_mapping_master.xlsx    # Persistent 4-stage mapping registry (Approved/Review/Pending/Rejected)
 │   ├── MAIN_Instrument_Master_october.xlsx # Primary Instrument Master
 │   ├── company_master_oct.xlsx        # Listed Company Master (8,500+ records)

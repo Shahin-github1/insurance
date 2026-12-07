@@ -1,20 +1,29 @@
 import os
+import sys
 import openpyxl
 from difflib import SequenceMatcher
 from cleaner import clean_pdf_company_name, normalize_for_matching
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if getattr(sys, "frozen", False):
+    SCRIPT_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 def _find_file(filename, fallback_rel=None):
-    if os.path.exists(filename):
+    if filename and os.path.exists(filename):
         return filename
-    in_script = os.path.join(SCRIPT_DIR, filename)
-    if os.path.exists(in_script):
-        return in_script
-    if fallback_rel:
-        in_fallback = os.path.join(os.path.dirname(SCRIPT_DIR), fallback_rel)
-        if os.path.exists(in_fallback):
-            return in_fallback
+    search_roots = [SCRIPT_DIR, os.getcwd(), os.path.dirname(SCRIPT_DIR)]
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        search_roots.append(sys._MEIPASS)
+    for root in search_roots:
+        if filename:
+            cand = os.path.join(root, filename)
+            if os.path.exists(cand):
+                return cand
+        if fallback_rel:
+            cand_rel = os.path.join(root, fallback_rel)
+            if os.path.exists(cand_rel):
+                return cand_rel
     return filename
 
 class CompanyMatcher:

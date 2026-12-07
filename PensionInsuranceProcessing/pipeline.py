@@ -7,21 +7,26 @@ from cleaner import clean_pdf_company_name, extract_coupon, extract_maturity
 from matcher import CompanyMatcher
 from classifier import classify_instrument_nature_and_rating
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if getattr(sys, "frozen", False):
+    SCRIPT_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 def _find_file(filename, fallback_rel=None):
-    if os.path.exists(filename):
+    if filename and os.path.exists(filename):
         return filename
-    in_script = os.path.join(SCRIPT_DIR, filename)
-    if os.path.exists(in_script):
-        return in_script
-    if fallback_rel:
-        in_fallback = os.path.join(os.path.dirname(SCRIPT_DIR), fallback_rel)
-        if os.path.exists(in_fallback):
-            return in_fallback
-        in_script_fallback = os.path.join(SCRIPT_DIR, fallback_rel)
-        if os.path.exists(in_script_fallback):
-            return in_script_fallback
+    search_roots = [SCRIPT_DIR, os.getcwd(), os.path.dirname(SCRIPT_DIR)]
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        search_roots.append(sys._MEIPASS)
+    for root in search_roots:
+        if filename:
+            cand = os.path.join(root, filename)
+            if os.path.exists(cand):
+                return cand
+        if fallback_rel:
+            cand_rel = os.path.join(root, fallback_rel)
+            if os.path.exists(cand_rel):
+                return cand_rel
     return filename
 
 # =========================================================================
@@ -40,7 +45,12 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
                  mapper_path: str = MAPPER_FILE,
                  im_path: str = INSTRUMENT_MASTER_FILE,
                  cm_path: str = COMPANY_MASTER_FILE,
-                 nm_path: str = NATURE_MAPPING_FILE):
+                 nm_path: str = NATURE_MAPPING_FILE,
+                 sheet_name: str = None,
+                 fuzzy_threshold: float = 0.88,
+                 apply_corpus_gate: bool = True,
+                 apply_rules: bool = True,
+                 log_pending: bool = True):
     
     print("=" * 70)
     print(" INSURANCE COMPANY MATCHING & PORTFOLIO ENRICHMENT PIPELINE")
@@ -51,6 +61,7 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
     print(f" Instrument Master : {im_path}")
     print(f" Company Master    : {cm_path}")
     print(f" Nature Mapping    : {nm_path}")
+    print(f" Match Strictness  : {fuzzy_threshold:.0%} | Corpus Gate: {apply_corpus_gate} | Post-Rules: {apply_rules}")
     print("=" * 70)
 
     if not os.path.exists(input_path):
@@ -62,13 +73,17 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
         instrument_master_path=im_path,
         company_master_path=cm_path,
         mapper_file_path=mapper_path,
-        nature_mapping_path=nm_path
+        nature_mapping_path=nm_path,
+        fuzzy_threshold=fuzzy_threshold
     )
 
     # Load Workbook
     print(f"[2/4] Reading input workbook: {input_path}")
     wb = openpyxl.load_workbook(input_path)
-    ws = wb["Sheet1"] if "Sheet1" in wb.sheetnames else wb.active
+    if sheet_name and sheet_name in wb.sheetnames:
+        ws = wb[sheet_name]
+    else:
+        ws = wb["Sheet1"] if "Sheet1" in wb.sheetnames else wb.active
 
     headers = [str(cell.value or "").strip() for cell in next(ws.iter_rows(min_row=1, max_row=1))]
 
@@ -147,7 +162,7 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
         fund_corpus_map[fund_str] += corpus_val
         fund_rows_map[fund_str] += 1
 
-    valid_funds = {f for f, total in fund_corpus_map.items() if 99.0 <= total <= 101.0}
+    valid_funds = {f for f, total in fund_corpus_map.items() if 99.0 <= total <= 101.0} if apply_corpus_gate else set(fund_corpus_map.keys())
     flagged_funds = set(fund_corpus_map.keys()) - valid_funds
     flag_fill = PatternFill(start_color="FCE4D6", end_color="FCE4D6", fill_type="solid")
     flag_font = Font(color="9C0006", bold=True)
@@ -222,15 +237,20 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
 
         # Rule: Approved and Review populate final output. Pending/Rejected are held back.
         if status in ["Approved", "Review"]:
-            final_inst, final_nat, final_rating = classify_instrument_nature_and_rating(
-                raw_name=raw_str,
-                db_name=res["db_name"],
-                base_instrument=res["instrument"],
-                base_nature=res["nature"],
-                base_rating=existing_rating,
-                coupon=c_rate,
-                nature_lookup_fn=matcher.get_nature_for_instrument,
-            )
+            if apply_rules:
+                final_inst, final_nat, final_rating = classify_instrument_nature_and_rating(
+                    raw_name=raw_str,
+                    db_name=res["db_name"],
+                    base_instrument=res["instrument"],
+                    base_nature=res["nature"],
+                    base_rating=existing_rating,
+                    coupon=c_rate,
+                    nature_lookup_fn=matcher.get_nature_for_instrument,
+                )
+            else:
+                final_inst = res["instrument"]
+                final_nat = res["nature"]
+                final_rating = existing_rating
             ws.cell(row_idx, col_db_name, res["db_name"])
             ws.cell(row_idx, col_inst_db, final_inst)
             ws.cell(row_idx, col_nat_db, final_nat)
@@ -307,7 +327,8 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
     print(f"\nSuccessfully saved enriched workbook to:\n -> {output_path}")
 
     # Append any new pending records to mapper file
-    matcher.save_pending_to_mapper()
+    if log_pending:
+        matcher.save_pending_to_mapper()
 
     # Print Final Summary Report
     print("\n" + "=" * 70)
@@ -335,6 +356,23 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
         if len(flagged_list) > 15:
             print(f"  ... and {len(flagged_list) - 15} more (see Sheet2 in output file)")
     print("\nDone!\n")
+
+    return {
+        "total_rows": total_rows,
+        "approved": match_stats["Approved"],
+        "review": match_stats["Review"],
+        "pending": match_stats["Pending"],
+        "rejected": match_stats.get("Rejected", 0),
+        "total_funds": len(fund_corpus_map),
+        "pass_funds": pass_funds,
+        "flagged_funds": flag_funds,
+        "inv_calculated_rows": inv_calculated_rows,
+        "inv_skipped_rows": inv_skipped_rows,
+        "sovereign_rows": sovereign_rated_count,
+        "inst_stats": dict(inst_stats),
+        "output_path": output_path,
+        "mapper_path": mapper_path,
+    }
 
 if __name__ == "__main__":
     import argparse
