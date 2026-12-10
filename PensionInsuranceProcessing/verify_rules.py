@@ -48,6 +48,10 @@ def test_unit_rules():
     assert classify_instrument_nature_and_rating("ICICI Prudential Mutual Fund", "ICICI Prudential Mutual Fund", "Equity", "EQ", "", None, lookup) == ("MFEquity", "EQ", "")
     assert classify_instrument_nature_and_rating("Bajaj Finserv BSE Top 10 Banks ETF", "Bajaj Finserv Mutual Fund", "Equity", "EQ", "", None, lookup) == ("MFEquity", "EQ", "")
     assert classify_instrument_nature_and_rating("Nippon Nifty 50 ETF", "Nippon India ETF Nifty 50 BeES", "Equity", "EQ", "", None, lookup) == ("MFEquity", "EQ", "")
+    # 8. Input column hint ('Corporate Bond' without coupon in PDF_COMPANY_NAME)
+    assert classify_instrument_nature_and_rating("Bajaj Finance Ltd.", "Bajaj Finance Ltd.", "Equity", "EQ", "", None, lookup, input_instrument="Corporate Bond") == ("Bond", "Debt", "")
+    assert classify_instrument_nature_and_rating("Bajaj Finance Ltd.", "Bajaj Finance Ltd.", "Equity", "EQ", "", None, lookup, input_instrument="Equity") == ("Equity", "EQ", "")
+    assert classify_instrument_nature_and_rating("INVIT, TREPS, MMI and Others", "Money Market", "Money Market", "Others", "", None, lookup, input_instrument="Corporate Bond") == ("Money Market", "Others", "")
     print("[PASS] All unit assertions passed.")
 
 

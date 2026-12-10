@@ -48,11 +48,14 @@ class CompanyMatcher:
         self.im_case = {}
         self.im_norm = {}
         self.im_keys_list = []
+        self.im_db_first = {}          # canonical db_name (exact & lower) -> first (inst, nature) in IM
+        self.im_db_instruments = {}    # canonical db_name.lower() -> set of distinct instruments seen in IM
         
         self.cm_exact = {}
         self.cm_case = {}
         self.cm_norm = {}
         self.cm_keys_list = []
+        self.cm_db_set = set()         # canonical db_name.lower() present in Company Master
 
         self.nature_map = {}        # lowercase instrument_name -> canonical Nature from Nature Mapping / IM
         
@@ -162,6 +165,13 @@ class CompanyMatcher:
                 self.im_norm[n_k] = (db_name, inst, nature)
                 self.im_keys_list.append((n_k, (db_name, inst, nature)))
 
+            # First occurrence by Database Company Name (VLOOKUP on PDF_COMPANY_NAME_AS_PER_DATABASE)
+            db_k = db_name.lower()
+            if db_k not in self.im_db_first and inst:
+                self.im_db_first[db_k] = (inst, nature)
+            if inst:
+                self.im_db_instruments.setdefault(db_k, set()).add(inst)
+
     def _load_company_master(self):
         if not os.path.exists(self.company_master_path):
             print(f"Warning: Company master {self.company_master_path} not found.")
@@ -187,10 +197,43 @@ class CompanyMatcher:
             if n_k and n_k not in self.cm_norm:
                 self.cm_norm[n_k] = target
                 self.cm_keys_list.append((n_k, target))
+            self.cm_db_set.add(c_k)
+
+    def resolve_base_instrument_nature(self, db_name: str, fallback_inst: str = "", fallback_nat: str = "") -> tuple:
+        """
+        Resolves base (Instrument, Nature, is_dual_issuer) strictly from Database Company Name:
+          1. First occurrence of db_name in Instrument Master (PDF_COMPANY_NAME_AS_PER_DATABASE)
+          2. Otherwise if db_name exists in Company Master -> ('Equity', 'EQ')
+          3. Otherwise use optional fallback (for Cash, Money Market, etc.)
+        """
+        db_k = (db_name or "").strip().lower()
+        is_dual = len(self.im_db_instruments.get(db_k, set())) > 1
+        if db_k and db_k in self.im_db_first:
+            inst, nat = self.im_db_first[db_k]
+            auth_nat = self.get_nature_for_instrument(inst, nat)
+            return inst, auth_nat, is_dual
+        if db_k and db_k in self.cm_db_set:
+            return "Equity", self.get_nature_for_instrument("Equity", "EQ"), is_dual
+        inst_fb = (fallback_inst or "").strip() or "Equity"
+        nat_fb = self.get_nature_for_instrument(inst_fb, (fallback_nat or "").strip() or "EQ")
+        return inst_fb, nat_fb, is_dual
+
+    def _build_match_result(self, db_name: str, fallback_inst: str, fallback_nat: str, approx: str, status: str, source: str) -> dict:
+        base_inst, base_nat, is_dual = self.resolve_base_instrument_nature(db_name, fallback_inst, fallback_nat)
+        return {
+            "db_name": db_name,
+            "instrument": base_inst,
+            "nature": base_nat,
+            "approximation_level": approx,
+            "status": status,
+            "source": source,
+            "is_dual_issuer": is_dual,
+        }
 
     def match(self, raw_name: str, clean_name: str) -> dict:
         """
-        Executes hierarchical matching:
+        Executes hierarchical matching for Company Name, then resolves base Instrument & Nature
+        strictly by Database Company Name (Instrument Master -> Company Master -> Fallback):
         0. Mapper File (Approved / Review)
         1. Exact Match in Instrument Master
         2. Exact Match in Company Master
@@ -206,102 +249,70 @@ class CompanyMatcher:
         for key in [raw_name_str, clean_name_str, norm_name_str]:
             if key and key in self.mapper_approved:
                 entry = self.mapper_approved[key]
-                return {
-                    "db_name": entry["db_name"],
-                    "instrument": entry["instrument"],
-                    "nature": entry["nature"],
-                    "approximation_level": f"Mapper Approved: {entry['approximation_level']}",
-                    "status": "Approved",
-                    "source": "Mapper Master"
-                }
+                return self._build_match_result(
+                    entry["db_name"], entry["instrument"], entry["nature"],
+                    f"Mapper Approved: {entry['approximation_level']}", "Approved", "Mapper Master"
+                )
                 
         # 0. Check Mapper File: Review
         for key in [raw_name_str, clean_name_str, norm_name_str]:
             if key and key in self.mapper_review:
                 entry = self.mapper_review[key]
-                return {
-                    "db_name": entry["db_name"],
-                    "instrument": entry["instrument"],
-                    "nature": entry["nature"],
-                    "approximation_level": f"Mapper Review: {entry['approximation_level']}",
-                    "status": "Review",
-                    "source": "Mapper Master"
-                }
+                return self._build_match_result(
+                    entry["db_name"], entry["instrument"], entry["nature"],
+                    f"Mapper Review: {entry['approximation_level']}", "Review", "Mapper Master"
+                )
 
         # 1. Exact Match in Instrument Master
         if clean_name_str and clean_name_str in self.im_exact:
             db_name, inst, nature = self.im_exact[clean_name_str]
-            return {
-                "db_name": db_name,
-                "instrument": inst,
-                "nature": nature,
-                "approximation_level": "Exact Match (Instrument Master)",
-                "status": "Approved",
-                "source": "Instrument Master"
-            }
+            return self._build_match_result(
+                db_name, inst, nature,
+                "Exact Match (Instrument Master)", "Approved", "Instrument Master"
+            )
 
         # 2. Exact Match in Company Master
         if clean_name_str and clean_name_str in self.cm_exact:
             db_name, inst, nature = self.cm_exact[clean_name_str]
-            return {
-                "db_name": db_name,
-                "instrument": inst,
-                "nature": nature,
-                "approximation_level": "Exact Match (Company Master)",
-                "status": "Approved",
-                "source": "Company Master"
-            }
+            return self._build_match_result(
+                db_name, inst, nature,
+                "Exact Match (Company Master)", "Approved", "Company Master"
+            )
 
         # 3. Approximation Match in Instrument Master
         # 3a. Case-insensitive
         clean_lower = clean_name_str.lower()
         if clean_lower and clean_lower in self.im_case:
             db_name, inst, nature = self.im_case[clean_lower]
-            return {
-                "db_name": db_name,
-                "instrument": inst,
-                "nature": nature,
-                "approximation_level": "Converted to lowercase (Instrument Master)",
-                "status": "Approved",
-                "source": "Instrument Master"
-            }
+            return self._build_match_result(
+                db_name, inst, nature,
+                "Converted to lowercase (Instrument Master)", "Approved", "Instrument Master"
+            )
 
         # 3b. Normalized Suffix / Punctuation / OCR
         if norm_name_str and norm_name_str in self.im_norm:
             db_name, inst, nature = self.im_norm[norm_name_str]
-            return {
-                "db_name": db_name,
-                "instrument": inst,
-                "nature": nature,
-                "approximation_level": "Normalized suffix/punctuation/OCR (Instrument Master)",
-                "status": "Approved",
-                "source": "Instrument Master"
-            }
+            return self._build_match_result(
+                db_name, inst, nature,
+                "Normalized suffix/punctuation/OCR (Instrument Master)", "Approved", "Instrument Master"
+            )
 
         # 4. Approximation Match in Company Master
         # 4a. Case-insensitive
         if clean_lower and clean_lower in self.cm_case:
             db_name, inst, nature = self.cm_case[clean_lower]
-            return {
-                "db_name": db_name,
-                "instrument": inst,
-                "nature": nature,
-                "approximation_level": "Converted to lowercase (Company Master)",
-                "status": "Approved",
-                "source": "Company Master"
-            }
+            return self._build_match_result(
+                db_name, inst, nature,
+                "Converted to lowercase (Company Master)", "Approved", "Company Master"
+            )
 
         # 4b. Normalized Suffix / Punctuation / OCR
         if norm_name_str and norm_name_str in self.cm_norm:
             db_name, inst, nature = self.cm_norm[norm_name_str]
-            return {
-                "db_name": db_name,
-                "instrument": inst,
-                "nature": nature,
-                "approximation_level": "Normalized suffix/punctuation/OCR (Company Master)",
-                "status": "Approved",
-                "source": "Company Master"
-            }
+            return self._build_match_result(
+                db_name, inst, nature,
+                "Normalized suffix/punctuation/OCR (Company Master)", "Approved", "Company Master"
+            )
 
         # 3c / 4c. High-confidence Fuzzy Matching
         # First check Instrument Master fuzzy
@@ -316,14 +327,10 @@ class CompanyMatcher:
                     
         if best_im_score >= self.fuzzy_threshold and best_im:
             db_name, inst, nature = best_im
-            return {
-                "db_name": db_name,
-                "instrument": inst,
-                "nature": nature,
-                "approximation_level": f"Fuzzy token match ({best_im_score:.0%}) (Instrument Master)",
-                "status": "Review",
-                "source": "Instrument Master"
-            }
+            return self._build_match_result(
+                db_name, inst, nature,
+                f"Fuzzy token match ({best_im_score:.0%}) (Instrument Master)", "Review", "Instrument Master"
+            )
 
         # Next check Company Master fuzzy
         best_cm = None
@@ -337,14 +344,10 @@ class CompanyMatcher:
                     
         if best_cm_score >= self.fuzzy_threshold and best_cm:
             db_name, inst, nature = best_cm
-            return {
-                "db_name": db_name,
-                "instrument": inst,
-                "nature": nature,
-                "approximation_level": f"Fuzzy token match ({best_cm_score:.0%}) (Company Master)",
-                "status": "Review",
-                "source": "Company Master"
-            }
+            return self._build_match_result(
+                db_name, inst, nature,
+                f"Fuzzy token match ({best_cm_score:.0%}) (Company Master)", "Review", "Company Master"
+            )
 
         # 5. Unmatched
         self._record_pending(raw_name_str, clean_name_str)
@@ -354,7 +357,8 @@ class CompanyMatcher:
             "nature": "",
             "approximation_level": "Unmatched - Requires Manual Review",
             "status": "Pending",
-            "source": "None"
+            "source": "None",
+            "is_dual_issuer": False,
         }
 
     def _record_pending(self, raw_name: str, clean_name: str):

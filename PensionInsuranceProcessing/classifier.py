@@ -9,6 +9,7 @@ def classify_instrument_nature_and_rating(
     base_rating: str,
     coupon,
     nature_lookup_fn,
+    input_instrument: str = "",
 ) -> tuple[str, str, str]:
     """
     Applies post-lookup rule-based Instrument, Nature, and Rating classification:
@@ -38,6 +39,21 @@ def classify_instrument_nature_and_rating(
     if has_coupon:
         inst = "Bond"
         nat = nature_lookup_fn("Bond", "Debt")
+    elif inst == "Equity" and input_instrument:
+        # Handle factsheets where Debt section provides 'Corporate Bond'/'Bond'/'Debentures' even without coupon printed
+        in_inst_low = input_instrument.strip().lower()
+        if any(tok in in_inst_low for tok in ("corporate bond", "bond", "non-convertible", "non convertible")):
+            inst = "Bond"
+            nat = nature_lookup_fn("Bond", "Debt")
+        elif "debenture" in in_inst_low or in_inst_low == "ncd":
+            inst = "Debentures"
+            nat = nature_lookup_fn("Debentures", "Debt")
+        elif in_inst_low in ("cp", "commercial paper"):
+            inst = "CP"
+            nat = nature_lookup_fn("CP", "Others")
+        elif in_inst_low in ("cd", "certificate of deposit"):
+            inst = "CD"
+            nat = nature_lookup_fn("CD", "Others")
 
     # 2. Database company name GOI -> Gilt, SDL/SGS -> SDL (exclude corporate equities without coupon, e.g. Syrma SGS)
     is_corporate_equity = inst in ("Equity", "MFEquity", "Undisclosed - EQ", "Preference Shares") and not has_coupon
@@ -79,6 +95,18 @@ def classify_instrument_nature_and_rating(
     ):
         inst = "MFEquity"
         nat = nature_lookup_fn("MFEquity", "EQ")
+
+    # 6b. Non-coupon REIT / InvIT units (never NCD/Bond/Money Market) -> REITs & InvITs / Others
+    in_inst_low = (input_instrument or "").strip().lower()
+    if (
+        not has_coupon
+        and "NCD" not in raw_upper
+        and inst != "Money Market"
+        and not any(tok in in_inst_low for tok in ("bond", "debenture", "ncd"))
+        and re.search(r"\b(?:REITS?|INVITS?)\b", raw_upper)
+    ):
+        inst = "REITs & InvITs"
+        nat = nature_lookup_fn("REITs & InvITs", "Others")
 
     # Ensure Nature is populated from Nature Mapping if Instrument is known
     if inst and not nat:

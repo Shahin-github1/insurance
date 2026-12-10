@@ -106,6 +106,7 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
     col_raw_name = find_col(["PDF_COMPANY_NAME", "PDF COMPANY NAME", "RAW_COMPANY_NAME"])
     col_abs_name = find_col(["Absolute name", "Absolute name ", "ACTUAL_NAME", "Actual Name To FINDOUT", "Cleaned Name"])
     col_db_name = find_col(["PDF_COMPANY_NAME_AS_PER_DATABASE", "COMPANY_NAME_AS_PER_DATABASE", "DB_NAME"])
+    col_inst_in = find_col(["INSTRUMENT_NAME", "INSTRUMENT"])
     col_inst_db = find_col(["INSTRUMENT_NAME_AS_PER_DATABASE", "INSTRUMENT_AS_PER_DATABASE"])
     col_nat_db = find_col(["NATURE_AS_PER_DATABASE", "NATURE_DATABASE"])
     
@@ -234,6 +235,7 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
         status = res["status"]
         approx_level = res["approximation_level"]
         existing_rating = str(ws.cell(row_idx, col_rating).value or "").strip() if col_rating else ""
+        input_inst_val = str(ws.cell(row_idx, col_inst_in).value or "").strip() if col_inst_in else ""
 
         # Rule: Approved and Review populate final output. Pending/Rejected are held back.
         if status in ["Approved", "Review"]:
@@ -246,6 +248,7 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
                     base_rating=existing_rating,
                     coupon=c_rate,
                     nature_lookup_fn=matcher.get_nature_for_instrument,
+                    input_instrument=input_inst_val,
                 )
             else:
                 final_inst = res["instrument"]
@@ -259,6 +262,8 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
             if final_rating == "Sovereign":
                 sovereign_rated_count += 1
             inst_stats[final_inst] += 1
+            if res.get("is_dual_issuer") and final_inst == "Equity" and not input_inst_val:
+                approx_level = f"{approx_level} [Verify Dual-Issuer]"
             ws.cell(row_idx, col_approx, approx_level)
             match_stats[status] += 1
         else:
