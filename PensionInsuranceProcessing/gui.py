@@ -31,6 +31,7 @@ from pipeline import (
     COMPANY_MASTER_FILE,
     NATURE_MAPPING_FILE,
 )
+from matcher import create_empty_mapper
 from capture_md_pipeline import run_md_pipeline
 
 MONTHS_LIST = [
@@ -409,10 +410,16 @@ class InsuranceProcessorApp:
             row=row, column=0, sticky="w", pady=2
         )
         ttk.Entry(parent, textvariable=var, font=("Segoe UI", 9)).grid(row=row, column=1, sticky="ew", padx=(6, 8), pady=2)
-        status_lbl = tk.Label(parent, text="Checking", width=9, font=("Segoe UI", 8, "bold"), padx=6, pady=2)
+        status_lbl = tk.Label(parent, text="Checking", width=10, font=("Segoe UI", 8, "bold"), padx=6, pady=2)
         status_lbl.grid(row=row, column=2, padx=(0, 8), pady=2)
         self.status_labels[key] = (status_lbl, var)
-        ttk.Button(parent, text="Browse...", command=lambda v=var: self._browse_master(v), width=10).grid(row=row, column=3, pady=2)
+        if key == "mapper":
+            btn_box = tk.Frame(parent, bg=self.CARD_BG)
+            btn_box.grid(row=row, column=3, sticky="ew", pady=2)
+            ttk.Button(btn_box, text="Browse...", command=lambda v=var: self._browse_master(v), width=9).pack(side="left", padx=(0, 4))
+            ttk.Button(btn_box, text="+ New...", command=self._on_create_mapper, width=8).pack(side="left")
+        else:
+            ttk.Button(parent, text="Browse...", command=lambda v=var: self._browse_master(v), width=18).grid(row=row, column=3, pady=2)
 
     def _add_kpi_card(self, parent, col, title, val_var, sub_var):
         padx = (0, 8) if col < 3 else (0, 0)
@@ -458,6 +465,31 @@ class InsuranceProcessorApp:
         if p:
             var.set(p)
             self._refresh_master_statuses()
+
+    def _on_create_mapper(self):
+        cur = self.var_mapper.get().strip()
+        init_dir = os.path.dirname(cur) if cur and os.path.dirname(cur) else BASE_DIR
+        init_name = os.path.basename(cur) if cur else "company_mapping_master.xlsx"
+        p = filedialog.asksaveasfilename(
+            title="Create New Company Mapper (.xlsx)",
+            initialdir=init_dir,
+            initialfile=init_name,
+            defaultextension=".xlsx",
+            filetypes=[("Excel files", "*.xlsx")],
+        )
+        if not p:
+            return
+        try:
+            create_empty_mapper(p)
+            self.var_mapper.set(p)
+            self._refresh_master_statuses()
+            messagebox.showinfo(
+                "Company Mapper Created",
+                f"Created new blank mapper template:\n{p}\n\n"
+                "Unknown holdings from your first run will now be logged here automatically.",
+            )
+        except Exception as exc:
+            messagebox.showerror("Mapper Create Error", f"Could not create mapper:\n{exc}")
 
     def _browse_md_input(self):
         p = filedialog.askopenfilename(title="Select Base MD Benchmark Excel", filetypes=[("Excel files", "*.xlsx")])
@@ -529,6 +561,8 @@ class InsuranceProcessorApp:
             path = var.get().strip()
             if path and os.path.exists(path):
                 lbl.configure(text="FOUND", bg=self.OK_BG, fg=self.OK_FG)
+            elif key == "mapper":
+                lbl.configure(text="AUTO-NEW", bg=self.WARN_BG, fg=self.WARN_FG)
             else:
                 lbl.configure(text="MISSING", bg=self.ERR_BG, fg=self.ERR_FG)
 
@@ -551,8 +585,8 @@ class InsuranceProcessorApp:
             except Exception:
                 self.var_pending_badge.set("Mapper: Ready")
         else:
-            self.var_pending_badge.set("Mapper Missing (Auto-Create)")
-            self.lbl_pending.configure(bg=self.ERR_BG, fg=self.ERR_FG)
+            self.var_pending_badge.set("First Run: Mapper Auto-Creates")
+            self.lbl_pending.configure(bg=self.WARN_BG, fg=self.WARN_FG)
 
     # =========================================================================
     # LOGGING & EXECUTION CONTROL
@@ -847,7 +881,22 @@ class InsuranceProcessorApp:
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_open_mapper(self):
-        _open_path(self.var_mapper.get().strip())
+        p = self.var_mapper.get().strip() or os.path.join(BASE_DIR, "company_mapping_master.xlsx")
+        if not os.path.exists(p):
+            if messagebox.askyesno(
+                "Create New Mapper?",
+                f"Company Mapper file does not exist yet at:\n{p}\n\nCreate a new blank mapper template now?",
+            ):
+                try:
+                    create_empty_mapper(p)
+                    self.var_mapper.set(p)
+                    self._refresh_master_statuses()
+                except Exception as exc:
+                    messagebox.showerror("Mapper Create Error", f"Could not create mapper:\n{exc}")
+                    return
+            else:
+                return
+        _open_path(p)
         self.root.after(1500, self._refresh_master_statuses)
 
     def _on_open_guide(self):
