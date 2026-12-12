@@ -41,6 +41,122 @@ COMPANY_MASTER_FILE = _find_file("company_master_oct.xlsx", r"october\company_ma
 NATURE_MAPPING_FILE = _find_file("Nature Mapping 1.xlsx", "Nature Mapping 1.xlsx")
 # =========================================================================
 
+TEMPLATE_COLUMNS = [
+    ("INSURER_NAME", ["INSURER_NAME", "INSURER NAME"]),
+    ("PDF_FUND_NAME", ["PDF_FUND_NAME", "FUND NAME PDF"]),
+    ("FUND_NAME", ["FUND_NAME", "FUND NAME"]),
+    ("PORTFOLIO_DATE", ["PORTFOLIO_DATE", "PORTFOLIO DATE"]),
+    ("ISIN No.", ["ISIN No.", "ISIN NO", "ISIN"]),
+    ("ASSET_NAME", ["ASSET_NAME", "ASSET NAME"]),
+    ("INDUSTRY", ["INDUSTRY"]),
+    ("PDF_COMPANY_NAME", ["PDF_COMPANY_NAME", "PDF COMPANY NAME", "RAW_COMPANY_NAME"]),
+    ("Actual Name To FINDOUT", ["Actual Name To FINDOUT", "Absolute name", "ACTUAL_NAME", "Cleaned Name"]),
+    ("PDF_COMPANY_NAME_AS_PER_DATABASE", ["PDF_COMPANY_NAME_AS_PER_DATABASE", "COMPANY_NAME_AS_PER_DATABASE", "DB_NAME"]),
+    ("INSTRUMENT_NAME", ["INSTRUMENT_NAME"]),
+    ("INSTRUMENT_NAME_AS_PER_DATABASE", ["INSTRUMENT_NAME_AS_PER_DATABASE", "INSTRUMENT_AS_PER_DATABASE"]),
+    ("NATURE", ["NATURE"]),
+    ("NATURE_AS_PER_DATABASE", ["NATURE_AS_PER_DATABASE", "NATURE_DATABASE"]),
+    ("CORPUS_PERCENT", ["CORPUS_PERCENT", "CORPUS PERCENT", "CORPUS_%"]),
+    ("FUNDSIZE_IN_Crs", ["FUNDSIZE_IN_Crs", "FUNDSIZE_IN_CRS", "FUND SIZE", "FUND_SIZE"]),
+    ("INVESTMENT_VALUE", ["INVESTMENT_VALUE", "INVESTMENT VALUE"]),
+    ("CLOSING_PRICE", ["CLOSING_PRICE", "CLOSING PRICE"]),
+    ("NO_OF_SHARES", ["NO_OF_SHARES", "NO OF SHARES"]),
+    ("AVERAGE_MATURITY", ["AVERAGE_MATURITY", "AVERAGE MATURITY"]),
+    ("DURATION", ["DURATION"]),
+    ("MODIFICATION_DURATION", ["MODIFICATION_DURATION", "MODIFIED_DURATION"]),
+    ("RATING_AGENCY_NAME", ["RATING_AGENCY_NAME", "RATING AGENCY NAME"]),
+    ("RATING", ["RATING"]),
+    ("MARKET_CAP", ["MARKET_CAP", "MARKET CAP"]),
+    ("COUPON_RATE", ["COUPON_RATE", "COUPON RATE"]),
+    ("COUPON", ["COUPON"]),
+    ("MATURITY_DATE", ["MATURITY_DATE", "MATURITY DATE"]),
+    ("MATURITY_DATE", ["MATURITY_DATE", "MATURITY DATE"]),
+    ("MATURITY_YEAR", ["MATURITY_YEAR", "MATURITY YEAR"]),
+    ("MATURITY_YEAR", ["MATURITY_YEAR", "MATURITY YEAR"]),
+]
+
+
+def _align_sheet_to_template(wb, ws):
+    """
+    Ensures Sheet1 columns strictly match the 31-column 18-AMC template order,
+    creating any missing calculated/lookup columns in their exact template positions
+    (and placing APPROXIMATION_LEVEL at the end).
+    """
+    orig_headers = [str(cell.value or "").strip() for cell in next(ws.iter_rows(min_row=1, max_row=1))]
+    orig_lower = [h.lower() for h in orig_headers]
+
+    raw_aliases = {"pdf_company_name", "pdf company name", "raw_company_name"}
+    if not any(h in raw_aliases for h in orig_lower):
+        raise ValueError("Column 'PDF_COMPANY_NAME' not found in input sheet!")
+
+    used_src = set()
+    plan = []  # list of (header_text, src_col_1based_or_None)
+
+    for canonical, aliases in TEMPLATE_COLUMNS:
+        alias_low = [a.lower() for a in aliases]
+        matched_idx = None
+        for idx, h_low in enumerate(orig_lower):
+            col_1 = idx + 1
+            if col_1 in used_src:
+                continue
+            if h_low in alias_low:
+                matched_idx = col_1
+                break
+        if matched_idx is not None:
+            used_src.add(matched_idx)
+            plan.append((orig_headers[matched_idx - 1] or canonical, matched_idx))
+        else:
+            plan.append((canonical, None))
+
+    # Preserve any extra custom input columns after template columns (except APPROXIMATION_LEVEL, placed last)
+    approx_col = None
+    approx_aliases = {"approximation_level", "match_level", "match_status"}
+    for idx, h in enumerate(orig_headers):
+        col_1 = idx + 1
+        if col_1 in used_src:
+            continue
+        if h.lower() in approx_aliases and approx_col is None:
+            approx_col = col_1
+        elif h:
+            plan.append((h, col_1))
+
+    plan.append(("APPROXIMATION_LEVEL", approx_col))
+
+    # Fast path: if slots 1..31 already align 1-to-1 with input cols 1..31, no sheet rebuild needed
+    src_seq = [src for _, src in plan]
+    already_aligned = (
+        len(orig_headers) >= 31
+        and all(plan[i][1] == i + 1 for i in range(31))
+        and all(s is not None for s in src_seq[:-1])
+    )
+    if already_aligned:
+        if approx_col is None:
+            new_c = ws.max_column + 1
+            ws.cell(1, new_c, "APPROXIMATION_LEVEL").font = Font(bold=True)
+        return ws
+
+    # Rebuild sheet in exact template column order without losing existing values or number formats
+    sheet_title = ws.title
+    sheet_pos = wb.sheetnames.index(sheet_title)
+    tmp_ws = wb.create_sheet(title="__aligned_tmp__", index=sheet_pos)
+
+    for dst_c, (hdr_text, _) in enumerate(plan, start=1):
+        c = tmp_ws.cell(1, dst_c, hdr_text)
+        c.font = Font(bold=True)
+
+    for r_idx, row_cells in enumerate(ws.iter_rows(min_row=2, max_row=ws.max_row, values_only=False), start=2):
+        for dst_c, (_, src_c) in enumerate(plan, start=1):
+            if src_c is not None and src_c <= len(row_cells):
+                src_cell = row_cells[src_c - 1]
+                dst_cell = tmp_ws.cell(r_idx, dst_c, src_cell.value)
+                if src_cell.number_format:
+                    dst_cell.number_format = src_cell.number_format
+
+    wb.remove(ws)
+    tmp_ws.title = sheet_title
+    return tmp_ws
+
+
 def run_pipeline(input_path: str = DEFAULT_INPUT,
                  output_path: str = DEFAULT_OUTPUT,
                  mapper_path: str = MAPPER_FILE,
@@ -86,6 +202,7 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
     else:
         ws = wb["Sheet1"] if "Sheet1" in wb.sheetnames else wb.active
 
+    ws = _align_sheet_to_template(wb, ws)
     headers = [str(cell.value or "").strip() for cell in next(ws.iter_rows(min_row=1, max_row=1))]
 
     def find_all_cols(target_names):
@@ -102,10 +219,18 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
         cols = find_all_cols(target_names)
         return cols[0] if cols else None
 
+    def find_nonempty_col(target_names):
+        cols = find_all_cols(target_names)
+        for c in cols:
+            for r in range(2, min(ws.max_row + 1, 25)):
+                if ws.cell(r, c).value not in (None, ""):
+                    return c
+        return cols[0] if cols else None
+
     # Locate key columns
-    col_fund_name = find_col(["PDF_FUND_NAME", "FUND_NAME", "FUND NAME"])
+    col_fund_name = find_nonempty_col(["PDF_FUND_NAME", "FUND_NAME", "FUND NAME"])
     col_raw_name = find_col(["PDF_COMPANY_NAME", "PDF COMPANY NAME", "RAW_COMPANY_NAME"])
-    col_abs_name = find_col(["Absolute name", "Absolute name ", "ACTUAL_NAME", "Actual Name To FINDOUT", "Cleaned Name"])
+    col_abs_name = find_col(["Actual Name To FINDOUT", "Absolute name", "Absolute name ", "ACTUAL_NAME", "Cleaned Name"])
     col_db_name = find_col(["PDF_COMPANY_NAME_AS_PER_DATABASE", "COMPANY_NAME_AS_PER_DATABASE", "DB_NAME"])
     col_inst_db = find_col(["INSTRUMENT_NAME_AS_PER_DATABASE", "INSTRUMENT_AS_PER_DATABASE"])
     col_nat_db = find_col(["NATURE_AS_PER_DATABASE", "NATURE_DATABASE"])
@@ -120,25 +245,7 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
     col_rating = find_col(["RATING"])
     col_approx = find_col(["APPROXIMATION_LEVEL", "MATCH_LEVEL", "MATCH_STATUS"])
 
-    if not col_raw_name:
-        raise ValueError("Column 'PDF_COMPANY_NAME' not found in input sheet!")
-
-    # Append any missing essential columns
-    max_c = len(headers)
-    if not col_abs_name:
-        max_c += 1; col_abs_name = max_c; ws.cell(1, col_abs_name, "Absolute name")
-    if not col_db_name:
-        max_c += 1; col_db_name = max_c; ws.cell(1, col_db_name, "PDF_COMPANY_NAME_AS_PER_DATABASE")
-    if not col_inst_db:
-        max_c += 1; col_inst_db = max_c; ws.cell(1, col_inst_db, "INSTRUMENT_NAME_AS_PER_DATABASE")
-    if not col_nat_db:
-        max_c += 1; col_nat_db = max_c; ws.cell(1, col_nat_db, "NATURE_AS_PER_DATABASE")
-    if not col_inv_val:
-        max_c += 1; col_inv_val = max_c; ws.cell(1, col_inv_val, "INVESTMENT_VALUE")
-    if not col_rating:
-        max_c += 1; col_rating = max_c; ws.cell(1, col_rating, "RATING")
-    if not col_approx:
-        max_c += 1; col_approx = max_c; ws.cell(1, col_approx, "APPROXIMATION_LEVEL")
+    max_c = ws.max_column
 
     total_rows = ws.max_row - 1
     print(f"\n[3/5] Pre-calculating Fund Corpus sums across {total_rows} rows (99.0% - 101.0% gate)...")
