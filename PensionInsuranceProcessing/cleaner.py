@@ -117,9 +117,10 @@ def extract_coupon(txt: str):
 
 def extract_maturity(txt: str):
     """
-    Extracts maturity date and maturity year from raw company string.
+    Extracts maturity date OR maturity year from raw company string (mutually exclusive):
+      - If a full date (day + month + year) is present -> returns (maturity_date_str, None).
+      - If only a standalone maturity year is present -> returns (None, maturity_year_int).
     Ensures all years are in the 2000s (e.g. 1932/32 -> 2032, 1963/63 -> 2063).
-    Returns: (maturity_date_str, maturity_year_int)
     """
     if not txt or not isinstance(txt, str):
         return None, None
@@ -139,7 +140,7 @@ def extract_maturity(txt: str):
             month = MONTHS[mon_str]
             try:
                 dt = datetime(yr, month, day)
-                return dt.strftime('%Y-%m-%d'), yr
+                return dt.strftime('%Y-%m-%d'), None
             except ValueError:
                 pass
 
@@ -156,7 +157,7 @@ def extract_maturity(txt: str):
         if 1 <= month <= 12 and 1 <= day <= 31:
             try:
                 dt = datetime(yr, month, day)
-                return dt.strftime('%Y-%m-%d'), yr
+                return dt.strftime('%Y-%m-%d'), None
             except ValueError:
                 pass
 
@@ -171,7 +172,7 @@ def extract_maturity(txt: str):
         if 1 <= month <= 12 and 1 <= day <= 31 and yr >= 2020:
             try:
                 dt = datetime(yr, month, day)
-                return dt.strftime('%Y-%m-%d'), yr
+                return dt.strftime('%Y-%m-%d'), None
             except ValueError:
                 pass
 
