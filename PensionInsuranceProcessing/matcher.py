@@ -1,8 +1,35 @@
 import os
 import sys
 import openpyxl
+from openpyxl.styles import Font, PatternFill
 from difflib import SequenceMatcher
 from cleaner import clean_pdf_company_name, normalize_for_matching
+
+MAPPER_HEADERS = [
+    "RAW_NAME", "CLEANED_NAME", "MAPPED_DATABASE_NAME", "INSTRUMENT_NAME",
+    "NATURE", "STATUS", "MATCH_SOURCE", "APPROXIMATION_LEVEL", "COMMENTS",
+]
+
+
+def create_empty_mapper(mapper_file_path: str) -> str:
+    """Creates a formatted starter company_mapping_master.xlsx workbook if none exists yet."""
+    parent = os.path.dirname(os.path.abspath(mapper_file_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Company_Mappings"
+    ws.append(MAPPER_HEADERS)
+    hdr_fill = PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid")
+    hdr_font = Font(bold=True, color="FFFFFF")
+    for idx, width in enumerate([48, 40, 46, 20, 12, 12, 28, 38, 46], start=1):
+        cell = ws.cell(1, idx)
+        cell.fill = hdr_fill
+        cell.font = hdr_font
+        ws.column_dimensions[openpyxl.utils.get_column_letter(idx)].width = width
+    ws.freeze_panes = "A2"
+    wb.save(mapper_file_path)
+    return mapper_file_path
 
 if getattr(sys, "frozen", False):
     SCRIPT_DIR = os.path.dirname(os.path.abspath(sys.executable))
@@ -35,7 +62,10 @@ class CompanyMatcher:
                  fuzzy_threshold=0.88):
         self.instrument_master_path = _find_file(instrument_master_path, "MAIN_Instrument_Master_october.xlsx")
         self.company_master_path = _find_file(company_master_path, r"october\company_master_oct.xlsx")
-        self.mapper_file_path = _find_file(mapper_file_path, "company_mapping_master.xlsx")
+        if mapper_file_path and (os.path.isabs(mapper_file_path) or os.sep in mapper_file_path or "/" in mapper_file_path):
+            self.mapper_file_path = mapper_file_path
+        else:
+            self.mapper_file_path = _find_file(mapper_file_path, "company_mapping_master.xlsx")
         self.nature_mapping_path = _find_file(nature_mapping_path, "Nature Mapping 1.xlsx")
         self.fuzzy_threshold = fuzzy_threshold
         
@@ -381,16 +411,9 @@ class CompanyMatcher:
         if not self.new_pending_records:
             return
         if not os.path.exists(self.mapper_file_path):
-            wb = openpyxl.Workbook()
-            ws = wb.active
-            ws.title = "Company_Mappings"
-            ws.append([
-                'RAW_NAME', 'CLEANED_NAME', 'MAPPED_DATABASE_NAME', 'INSTRUMENT_NAME',
-                'NATURE', 'STATUS', 'MATCH_SOURCE', 'APPROXIMATION_LEVEL', 'COMMENTS'
-            ])
-        else:
-            wb = openpyxl.load_workbook(self.mapper_file_path)
-            ws = wb.active
+            create_empty_mapper(self.mapper_file_path)
+        wb = openpyxl.load_workbook(self.mapper_file_path)
+        ws = wb.active
 
         for rec in self.new_pending_records:
             ws.append([

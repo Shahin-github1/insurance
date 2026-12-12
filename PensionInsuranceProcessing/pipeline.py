@@ -4,7 +4,7 @@ import openpyxl
 from openpyxl.styles import PatternFill, Font
 from collections import defaultdict
 from cleaner import clean_pdf_company_name, extract_coupon, extract_maturity
-from matcher import CompanyMatcher
+from matcher import CompanyMatcher, create_empty_mapper
 from classifier import classify_instrument_nature_and_rating
 
 if getattr(sys, "frozen", False):
@@ -34,7 +34,8 @@ def _find_file(filename, fallback_rel=None):
 # =========================================================================
 DEFAULT_INPUT = _find_file(r"october\PROCESSING_FILE\18_amc_concat_file.xlsx", r"october\PROCESSING_FILE\18_amc_concat_file.xlsx")
 DEFAULT_OUTPUT = os.path.join(os.path.dirname(DEFAULT_INPUT), "18_amc_concat_file_AUTOMATED.xlsx") if os.path.exists(DEFAULT_INPUT) else "18_amc_concat_file_AUTOMATED.xlsx"
-MAPPER_FILE = _find_file("company_mapping_master.xlsx", "company_mapping_master.xlsx")
+_resolved_mapper = _find_file("company_mapping_master.xlsx", "company_mapping_master.xlsx")
+MAPPER_FILE = _resolved_mapper if os.path.exists(_resolved_mapper) else os.path.join(SCRIPT_DIR, "company_mapping_master.xlsx")
 INSTRUMENT_MASTER_FILE = _find_file("MAIN_Instrument_Master_october.xlsx", "MAIN_Instrument_Master_october.xlsx")
 COMPANY_MASTER_FILE = _find_file("company_master_oct.xlsx", r"october\company_master_oct.xlsx")
 NATURE_MAPPING_FILE = _find_file("Nature Mapping 1.xlsx", "Nature Mapping 1.xlsx")
@@ -326,8 +327,11 @@ def run_pipeline(input_path: str = DEFAULT_INPUT,
     wb.save(output_path)
     print(f"\nSuccessfully saved enriched workbook to:\n -> {output_path}")
 
-    # Append any new pending records to mapper file
+    # Create starter mapper on first run (even with 0 pending) and append any pending records
     if log_pending:
+        if matcher.mapper_file_path and not os.path.exists(matcher.mapper_file_path):
+            create_empty_mapper(matcher.mapper_file_path)
+            print(f"Created new Company Mapper at: {matcher.mapper_file_path}")
         matcher.save_pending_to_mapper()
 
     # Print Final Summary Report
