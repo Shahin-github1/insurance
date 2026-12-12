@@ -20,9 +20,12 @@ def test_unit_rules():
     assert extract_coupon("360 ONE WAM Ltd") is None
     assert extract_coupon("364 Days T-BILL (MD 28/01/2027)") is None
 
-    # Maturity century correction checks
-    assert extract_maturity("7.25% GOI 12-06-63") == ("2063-06-12", 2063)
-    assert extract_maturity("364 DTB 14102027") == ("2027-10-14", 2027)
+    # Maturity mutually exclusive + century correction checks
+    assert extract_maturity("7.25% GOI 12-06-63") == ("2063-06-12", None)
+    assert extract_maturity("364 DTB 14102027") == ("2027-10-14", None)
+    assert extract_maturity("16 Feb 2031") == ("2031-02-16", None)
+    assert extract_maturity("7.80% HDFC Bank Ltd 2033") == (None, 2033)
+    assert extract_maturity("Reliance Industries Ltd.") == (None, None)
 
     # Nature lookup helper
     nm = {"bond": "Debt", "gilt": "Debt", "sdl": "Debt", "debentures": "Debt", "cd": "Others", "cp": "Others", "t bill": "Others", "mfequity": "EQ", "equity": "EQ"}
@@ -78,6 +81,8 @@ def test_output_workbook():
     c_inv = hdr1["INVESTMENT_VALUE"]
     c_rat = hdr1["RATING"]
     c_cpn = hdr1["COUPON"]
+    cols_mat_date = [c for c in range(1, ws1.max_column + 1) if str(ws1.cell(1, c).value or "").strip() == "MATURITY_DATE"]
+    cols_mat_year = [c for c in range(1, ws1.max_column + 1) if str(ws1.cell(1, c).value or "").strip() == "MATURITY_YEAR"]
 
     # 1. Inspect Sheet2 QC & Highlights
     flagged_funds = set()
@@ -134,6 +139,11 @@ def test_output_workbook():
             assert rating == "Sovereign", f"Row {r} ({inst}) expected RATING='Sovereign', got {rating!r}"
             sov_count += 1
 
+        # Mutually exclusive maturity check: full date -> date only (year blank); year only -> year only (date blank)
+        has_md = any(ws1.cell(r, c).value not in (None, "") for c in cols_mat_date)
+        has_my = any(ws1.cell(r, c).value not in (None, "") for c in cols_mat_year)
+        assert not (has_md and has_my), f"Row {r} ({pdf_co}) has BOTH MATURITY_DATE and MATURITY_YEAR populated!"
+
         # Equity invariants
         if inst == "Equity":
             assert cpn in (None, ""), f"Row {r} Equity row still has coupon {cpn}: {pdf_co}"
@@ -142,7 +152,7 @@ def test_output_workbook():
 
     print(f"[PASS] Sheet2 QC verified: {len(pass_funds)} PASS, {len(flagged_funds)} FLAGGED (all highlighted & uncalculated).")
     print(f"[PASS] Sheet1 verified: {pass_inv_checked} in-range INVESTMENT_VALUE formulas checked, {flagged_row_count} flagged rows blank & highlighted.")
-    print(f"[PASS] Classification verified: {sov_count} Sovereign rows (SDL/Gilt/T Bill), 0 Nature mismatches, 0 Equity rule violations.")
+    print(f"[PASS] Classification verified: {sov_count} Sovereign rows (SDL/Gilt/T Bill), 0 Nature mismatches, 0 Equity rule violations, 0 date+year overlaps.")
 
 
 if __name__ == "__main__":

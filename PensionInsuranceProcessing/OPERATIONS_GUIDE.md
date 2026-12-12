@@ -10,7 +10,7 @@ Think of the system as automating your exact Excel workflow in **4 simple steps*
 
 1. **Clean & Pull Numbers from `PDF_COMPANY_NAME`**:
    - Cleans URLs/dates out of raw names into `Actual Name To FINDOUT`.
-   - Pulls out `COUPON`, `MATURITY_DATE`, and `MATURITY_YEAR` (automatically fixing `19xx` years to `20xx`).
+   - Pulls out `COUPON`, plus `MATURITY_DATE` (only when full date is given, leaving Year blank) or `MATURITY_YEAR` (only when just the year is given, leaving Date blank), automatically fixing `19xx` years to `20xx`.
 2. **Mimic Excel Lookups (`VLOOKUP`/`XLOOKUP`)**:
    - Most of your **Database Name**, **Instrument**, and **Nature** come directly from **`MAIN_Instrument_Master_october.xlsx`**.
    - Before checking Instrument Master, it checks your personal **`company_mapping_master.xlsx`** (so your manual decisions always win).

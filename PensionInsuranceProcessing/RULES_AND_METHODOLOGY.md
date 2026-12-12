@@ -16,7 +16,7 @@ That is the entire process.
 | :--- | :--- | :--- | :--- |
 | **Clean Name** | `PDF_COMPANY_NAME` | Remove URLs, coupon %, dates, and extra symbols | `Actual name` / `Actual Name To FINDOUT` |
 | **Coupon %** | `PDF_COMPANY_NAME` | Pull out the interest rate (e.g., `7.80%` $\rightarrow$ `7.8`) | `COUPON`, `COUPON_RATE` |
-| **Maturity** | `PDF_COMPANY_NAME` | Pull out maturity date & year (change `19xx` to `20xx`) | `MATURITY_DATE`, `MATURITY_YEAR` |
+| **Maturity** | `PDF_COMPANY_NAME` | Full date $\rightarrow$ `MATURITY_DATE` only (Year blank); Year only $\rightarrow$ `MATURITY_YEAR` only (Date blank); fixes `19xx` $\rightarrow$ `20xx` | `MATURITY_DATE`, `MATURITY_YEAR` |
 | **Company Lookup** | `Actual name` vs. Master Excels | Mimic Excel lookup across our 3 master files | `PDF_COMPANY_NAME_AS_PER_DATABASE` & initial Instrument/Nature |
 | **Rule Fixes** | `PDF_COMPANY_NAME`, `COUPON`, `DB Name` | Filter & fix Instrument, look up Nature, mark `Sovereign` rating | `INSTRUMENT_NAME_AS_PER_DATABASE`, `NATURE_AS_PER_DATABASE`, `RATING` |
 | **Investment Value** | `CORPUS_PERCENT`, `FUNDSIZE_IN_Crs` | Calculate only if fund total is `99%` to `101%`; otherwise highlight | `INVESTMENT_VALUE` (`Sheet1`) & `Sheet2` summary |
@@ -30,7 +30,7 @@ Before looking up any company name, we clean `PDF_COMPANY_NAME`:
 - Strip website links (like `lifeinsurance.adityabirlacapital.com`) and extra insurer names mixed into the text.
 - Change treasury bill codes like `364 DTB ...` into `364 DAYS TREASURY BILL`.
 - Pull out the **Coupon %** (both with `%` like `7.80%` and without `%` like `6.94 GOI ...`, or `0 ` for zero-coupon bonds) into `COUPON` and `COUPON_RATE`. Ignore company names with numbers like `360 ONE WAM` or `364 Days T-BILL`.
-- Pull out the **Maturity Date** and **Maturity Year** into `MATURITY_DATE` and `MATURITY_YEAR`. If a year comes out in the `1900s` (like `1963`), change it to the `2000s` (`2063`).
+- Pull out maturity strictly as **either** **Maturity Date** or **Maturity Year** (never both on the same row): if the raw name includes a full date (day + month + year), populate `MATURITY_DATE` and leave `MATURITY_YEAR` blank; if only the year is disclosed (no day), populate `MATURITY_YEAR` and leave `MATURITY_DATE` blank. If a year comes out in the `1900s` (like `1963`), change it to the `2000s` (`2063`).
 - Remove coupons and maturity dates from the name to leave a clean **Actual name** ready for lookup.
 
 ---
