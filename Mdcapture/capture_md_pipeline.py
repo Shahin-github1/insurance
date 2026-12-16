@@ -89,6 +89,12 @@ class FactsheetCache:
         self._pdf_pages[pdf_path] = pages
         return pages
 
+    def get_pdf_page_text_cropped(self, pdf_path: str, page_idx: int) -> str:
+        """Extracts text strictly inside the visible page CropBox via pdfplumber (avoids spread-page bleed)."""
+        with pdfplumber.open(pdf_path) as pdf:
+            pg = pdf.pages[page_idx]
+            return clean_text(pg.crop(pg.bbox).extract_text() or "")
+
     def get_pdf_page_words(self, pdf_path: str, page_idx: int):
         with pdfplumber.open(pdf_path) as pdf:
             return pdf.pages[page_idx].extract_words()
@@ -131,6 +137,11 @@ def fetch_icici_live(funds_list, discovered_json_path: str, cache_out_path: str 
         "Accept": "application/json, text/javascript, */*; q=0.01",
         "Origin": "https://www.iciciprulife.com",
         "Referer": "https://www.iciciprulife.com/",
+        "Sec-Ch-Ua": '"Chromium";v="122", "Not(A:Brand";v="24", "Google Chrome";v="122"',
+        "Sec-Ch-Ua-Mobile": "?0",
+        "Sec-Ch-Ua-Platform": '"Windows"',
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "cross-site",
     }
 
     results = []
@@ -265,7 +276,7 @@ def _extract_pdf_insurer_md(cache: FactsheetCache, ins: str, c_sfin: str, fund_n
 
     elif "CANARA" in ins_u:
         for p, idx, txt, _ in _matching_pages(cache, cache.find_files(["canara"]), c_sfin, fund_name):
-            m = re.search(r"Modified\s+Duration[^:\n]*:\s*([0-9]+\.[0-9]+)", txt, re.I)
+            m = re.search(r"Modified\s+Duration(?:\s+of\s+Debt[^\d\n]*|[^:\n]*:)\s*([0-9]+\.[0-9]+)", txt, re.I)
             if m:
                 return float(m.group(1)), os.path.basename(p)
 
@@ -295,12 +306,26 @@ def _extract_pdf_insurer_md(cache: FactsheetCache, ins: str, c_sfin: str, fund_n
                 return float(m.group(1)), os.path.basename(p)
 
     elif "BIRLA" in ins_u or "ADITYA" in ins_u:
-        if "ULGF" in c_sfin or "GROUP" in fund_name.upper():
-            return None, "Birla Sun Life Group factsheet not published"
-        for p, idx, txt, _ in _matching_pages(cache, cache.find_files(["aditya", "birla"]), c_sfin, fund_name, skip_first_n=3):
+        hits = _matching_pages(cache, cache.find_files(["aditya", "birla"]), c_sfin, fund_name, skip_first_n=3)
+        for p, idx, txt, _ in hits:
             m = re.search(r"Modified\s+Duration\s*[:\s]*([0-9]+\.[0-9]+)", txt, re.I)
             if m:
                 return float(m.group(1)), os.path.basename(p)
+            # Group factsheets may render spaced digits ('9 . 1 8') or slight baseline shifts next to 'Modified Duration:'
+            words = cache.get_pdf_page_words(p, idx)
+            for wi, mw in enumerate(words):
+                if mw["text"].lower() == "modified" and wi + 1 < len(words) and words[wi + 1]["text"].lower().startswith("duration"):
+                    near = [
+                        w for w in words
+                        if abs(w["top"] - mw["top"]) < 8 and mw["x0"] + 30 < w["x0"] < mw["x0"] + 130
+                    ]
+                    near.sort(key=lambda w: w["x0"])
+                    joined = "".join(w["text"] for w in near)
+                    m_w = re.search(r"([0-9]+\.[0-9]+)", joined)
+                    if m_w:
+                        return float(m_w.group(1)), os.path.basename(p)
+        if "ULGF" in c_sfin or "GROUP" in fund_name.upper():
+            return None, "Birla Sun Life Group factsheet not published / no match"
 
     elif "IDBI" in ins_u or "AGEAS" in ins_u:
         hits = _matching_pages(cache, cache.find_files(["ageas"]), c_sfin, fund_name, skip_first_n=3)
@@ -348,10 +373,27 @@ def _extract_pdf_insurer_md(cache: FactsheetCache, ins: str, c_sfin: str, fund_n
                         m2 = re.search(r"([0-9]+\.[0-9]+)", look)
                         if m2:
                             return float(m2.group(1)), os.path.basename(p)
+            # Word-box fallback for split/spaced glyphs below 'Modified Duration of Debt Portfolio:'
+            words = cache.get_pdf_page_words(p, idx)
+            for wi, mw in enumerate(words):
+                if mw["text"].lower() == "modified" and wi + 1 < len(words) and words[wi + 1]["text"].lower().startswith("duration"):
+                    near = [
+                        w for w in words
+                        if 5 <= (w["top"] - mw["top"]) <= 24 and mw["x0"] - 5 <= w["x0"] <= mw["x0"] + 135
+                    ]
+                    near.sort(key=lambda w: w["x0"])
+                    joined = "".join(w["text"] for w in near)
+                    m_w = re.search(r"([0-9]+\.[0-9]+)", joined)
+                    if m_w:
+                        return float(m_w.group(1)), os.path.basename(p)
 
-    elif "AEGON" in ins_u:
-        for p, idx, txt, _ in _matching_pages(cache, cache.find_files(["aegon"]), c_sfin, fund_name, skip_first_n=2):
-            m = re.search(r"Por\S*olio\s*Dura\S*on\s*[:\s]*([0-9]+\.[0-9]+)", txt, re.I)
+    elif "AEGON" in ins_u or "BANDHAN" in ins_u:
+        for p, idx, txt, _ in _matching_pages(cache, cache.find_files(["aegon", "bandhan"]), c_sfin, fund_name, skip_first_n=2):
+            # Use CropBox text so adjacent spread-page durations do not bleed across facing pages
+            crop_txt = cache.get_pdf_page_text_cropped(p, idx)
+            m = re.search(r"Por\S*olio\s*Dura\S*on\s*[:\s]*([0-9]+\.[0-9]+)", crop_txt, re.I)
+            if not m:
+                m = re.search(r"Por\S*olio\s*Dura\S*on\s*[:\s]*([0-9]+\.[0-9]+)", txt, re.I)
             if m:
                 return float(m.group(1)), os.path.basename(p)
 
@@ -363,7 +405,7 @@ def _extract_excel_insurer_md(cache: FactsheetCache, ins: str, c_sfin: str, fund
     ins_u = ins.upper()
 
     if "BHARTI" in ins_u:
-        for p in cache.find_files(["bharti axa", "bharti"], "*.xlsx"):
+        for p in cache.find_files(["output_bharti axa", "bharti axa", "bharti"], "*.xlsx"):
             for sname, rows in cache.get_excel_sheets(p).items():
                 if sname.endswith("_Data"):
                     continue
@@ -540,15 +582,21 @@ def run_md_pipeline(
     # 3. LOAD OR LIVE-SCRAPE ICICI PRUDENTIAL
     icici_by_sfin = {}
     icici_by_code = {}
+    t_mon_low = target_month.strip().lower()
     if not icici_json_path:
-        icici_json_path = _find_file("icici_october_md_results.json", os.path.join("Mdcapture", "icici_october_md_results.json"))
+        month_json = f"icici_{t_mon_low}_md_results.json"
+        if t_mon_low == "october":
+            icici_json_path = _find_file("icici_october_md_results.json", os.path.join("Mdcapture", "icici_october_md_results.json"))
+        else:
+            cand = _find_file(month_json, os.path.join("Mdcapture", month_json))
+            icici_json_path = cand if cand and os.path.exists(cand) else ""
     if not icici_discovered_path:
         icici_discovered_path = _find_file("icici_discovered_funds.json", os.path.join("Mdcapture", "icici_discovered_funds.json"))
 
     icici_targets = [r for r in target_rows if "ICICI" in r["insurer"]]
     if icici_mode.lower().startswith("live"):
         print(f"\n[ICICI] Fetching live Modified Duration for {len(icici_targets)} ICICI funds from portal...")
-        live_out = os.path.join(os.path.dirname(output_file) if output_file else SCRIPT_DIR, f"icici_{target_month.lower()}_md_results.json")
+        live_out = os.path.join(os.path.dirname(output_file) if output_file else SCRIPT_DIR, f"icici_{t_mon_low}_md_results.json")
         icici_list = fetch_icici_live(icici_targets, icici_discovered_path, live_out)
         for item in icici_list:
             if item.get("sfin"):
@@ -563,8 +611,8 @@ def run_md_pipeline(
                 if item.get("code"):
                     icici_by_code[str(item["code"]).strip()] = item
 
-    # Optional ALL_AMC fallback
-    if not all_amc_file:
+    # Optional ALL_AMC fallback (strictly for October benchmark only unless explicitly passed)
+    if not all_amc_file and t_mon_low == "october":
         all_amc_file = _find_file(r"october\PROCESSING_FILE\ALL_AMC_MODIFIED_DURATION.xlsx", r"october\PROCESSING_FILE\ALL_AMC_MODIFIED_DURATION.xlsx")
     all_amc_records = []
     if all_amc_file and os.path.exists(all_amc_file):
@@ -724,6 +772,7 @@ if __name__ == "__main__":
     parser.add_argument("--factsheet-dir", "-f", default=None, help="Factsheet folder path")
     parser.add_argument("--icici-mode", default="cached", choices=["cached", "live"], help="ICICI source mode")
     parser.add_argument("--no-skip-star", action="store_true", help="Do not skip Star Union")
+    parser.add_argument("--no-filter-prev", action="store_true", help="Keep all rows instead of filtering by prev month")
     args = parser.parse_args()
 
     run_md_pipeline(
@@ -734,4 +783,5 @@ if __name__ == "__main__":
         factsheet_dir=args.factsheet_dir,
         icici_mode=args.icici_mode,
         skip_star_union=not args.no_skip_star,
+        filter_prev_month=not args.no_filter_prev,
     )
